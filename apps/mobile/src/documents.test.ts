@@ -6,7 +6,7 @@ const memory = vi.hoisted(() => ({ rows: new Map<string, string>(), files: new M
 vi.mock('expo-file-system', () => {
   class Directory {
     uri: string;
-    constructor(parent: { uri: string }, name: string) { this.uri = `${parent.uri}/${name}`; }
+    constructor(parent: { uri: string }, name?: string) { this.uri = name ? `${parent.uri}/${name}` : parent.uri; }
     create() {}
     list() { return [...memory.files.keys()].filter((path) => path.startsWith(`${this.uri}/`)).map((path) => new File(path)); }
   }
@@ -20,7 +20,7 @@ vi.mock('expo-file-system', () => {
     async write(bytes: Uint8Array) { memory.files.set(this.uri, bytes); }
     delete() { memory.files.delete(this.uri); }
   }
-  return { Directory, File, Paths: { document: { uri: 'doc' } } };
+  return { Directory, File, Paths: { document: { uri: 'doc' }, cache: new Directory({ uri: 'cache' }) } };
 });
 
 vi.mock('expo-sqlite', () => ({
@@ -40,8 +40,6 @@ vi.mock('expo-sqlite', () => ({
     },
   }),
 }));
-
-vi.mock('./claim', () => ({ HOME_CURRENCY: 'NZD' }));
 
 import { cancelQueuedReceipt, claimNextReceipt, cleanupFiles, completeReceiptProcessing, createDocument, deleteDocument, failReceiptProcessing, getDocument, listDocuments, queueReceipt, recoverDocuments, retryReceiptProcessing, saveExport, saveReceipt, updateDocument, type SavedReceipt } from './documents';
 
@@ -139,26 +137,6 @@ describe('local documents', () => {
     expect((await listDocuments())[0]?.layout.tiles).toEqual(moved.tiles);
   });
 
-  it('migrates an older saved document into a valid layout without changing its revision', async () => {
-    const doc = await createDocument();
-    const older = { ...doc, receipts: [{
-      id: 'legacy', batchId: doc.batch.id, image: { uri: 'legacy.jpg', widthPx: 600, heightPx: 1000 },
-      originalFile: 'legacy.jpg', processedFile: 'legacy.jpg', filter: 'colour' as const,
-      processingStatus: 'ready' as const, ocrText: '', merchant: null, date: null, category: null,
-      amountCents: 100, currency: 'NZD', gstCents: null, fx: null, notes: '', confirmed: false,
-      placements: [{ part: 1, pageIndex: 0, xMm: 115, yMm: 10 }],
-    }] } as Partial<typeof doc>;
-    delete older.layout;
-    memory.files.set('doc/receipts/legacy.jpg', new Uint8Array([1]));
-    memory.rows.set(doc.batch.id, JSON.stringify(older));
-    await recoverDocuments();
-    const saved = await getDocument(doc.batch.id);
-    expect(saved?.layout.columnCount).toBe(2);
-    expect(saved?.layout.tiles[0]?.columnIndex).toBe(1);
-    expect(saved?.revision).toBe(doc.revision);
-    expect(JSON.parse(memory.rows.get(doc.batch.id)!).layout.version).toBe(1);
-  });
-
   it('keeps an editor thumbnail separate from the processed export image', async () => {
     const doc = await createDocument();
     memory.files.set('camera/full.jpg', new Uint8Array([1, 2, 3]));
@@ -175,31 +153,6 @@ describe('local documents', () => {
     expect(memory.files.get(saved.thumbnailUri!)).toEqual(new Uint8Array([4]));
     await deleteDocument(doc.batch.id);
     expect(memory.files.has(saved.thumbnailUri!)).toBe(false);
-  });
-
-  it('keeps legacy typed amounts provisional regardless of the ambiguous confirmed flag', async () => {
-    const doc = await createDocument();
-    const first = { ...queuedReceipt('first', doc.batch.id, 'old/first.jpg'),
-      originalFile: 'first.jpg', processedFile: 'first.jpg', processingStatus: 'ready' as const,
-      amountCents: 1200, currency: 'NZD', confirmed: true };
-    const second = { ...queuedReceipt('second', doc.batch.id, 'old/second.jpg'),
-      originalFile: 'second.jpg', processedFile: 'second.jpg', processingStatus: 'ready' as const,
-      amountCents: 900, currency: 'NZD', confirmed: false };
-    memory.files.set('doc/receipts/first.jpg', new Uint8Array([1]));
-    memory.files.set('doc/receipts/second.jpg', new Uint8Array([2]));
-    memory.rows.set(doc.batch.id, JSON.stringify({ ...doc, receipts: [first, second], duplicateDecisions: undefined }));
-    await recoverDocuments();
-    const migrated = (await getDocument(doc.batch.id))!;
-    expect(migrated.receipts.map((receipt) => receipt.id)).toEqual(['first', 'second']);
-    expect(migrated.receipts[0]?.amountMinorUnits).toBe(1200);
-    expect(migrated.receipts[0]?.financialVerification?.amount.status).toBe('provisional');
-    expect(migrated.receipts[0]?.financialVerification?.currency.status).toBe('unverified');
-    expect(migrated.receipts[1]?.financialVerification?.amount.status).toBe('provisional');
-    expect(migrated.receipts[1]?.financialVerification?.currency.status).toBe('unverified');
-    expect(migrated.receipts[0]?.integrity?.state).toBe('needs_review');
-    const stored = memory.rows.get(doc.batch.id);
-    await recoverDocuments();
-    expect(memory.rows.get(doc.batch.id)).toBe(stored);
   });
 
   it('persists source before processing and resumes a claimed job exactly once after restart', async () => {
@@ -278,7 +231,7 @@ describe('local documents', () => {
     await saveReceipt(doc.batch.id, {
       ...queuedReceipt('r', doc.batch.id, 'camera/old.jpg'),
       processedFile: 'r-old-processed.jpg', processingStatus: 'ready',
-      amountCents: 2500, currency: 'NZD', confirmed: true,
+      amountMinorUnits: 2500, currency: 'NZD', confirmed: true,
     }, 'camera/old.jpg', 'camera/old.jpg');
     await updateDocument(doc.batch.id, (current) => ({ ...current, receipts: current.receipts.map((receipt) => ({
       ...receipt, integrity: { state: 'incomplete', issues: ['bottom_missing'], imageRevision: 0,
@@ -289,13 +242,13 @@ describe('local documents', () => {
       originalFile: 'r-new-original.jpg', processedFile: 'r-new-processed.jpg', processingStatus: 'ready' as const,
     };
     memory.files.set('camera/new.jpg', new Uint8Array([2]));
-    await expect(saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/missing.jpg', 'r', true))
+    await expect(saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/missing.jpg', 'r'))
       .rejects.toThrow('Missing source');
     const before = (await getDocument(doc.batch.id))!.receipts[0]!;
     expect(before.originalFile).toBe('r-original.jpg');
     expect(before.financialVerification?.amount.status).toBe('provisional');
     expect(before.integrity?.acknowledged).toBeDefined();
-    await saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/new.jpg', 'r', true);
+    await saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/new.jpg', 'r');
     const after = (await getDocument(doc.batch.id))!.receipts[0]!;
     expect(after.id).toBe('r');
     expect(after.imageRevision).toBe(1);
@@ -304,7 +257,6 @@ describe('local documents', () => {
     expect(after.integrity?.acknowledged).toBeUndefined();
     expect(after.integrity?.state).toBe('needs_review');
     expect(after.integrity?.assessmentRevision).toBe(2);
-    expect(after.amountCents).toBe(2500); // retained for comparison, not claim verification
     await cleanupFiles();
     expect(memory.files.has('doc/receipts/r-original.jpg')).toBe(false);
     expect(memory.files.has('doc/receipts/r-new-original.jpg')).toBe(true);
@@ -325,7 +277,7 @@ describe('local documents', () => {
     };
     await updateDocument(doc.batch.id, (current) => ({ ...current, receipts: current.receipts.map((receipt) =>
       receipt.id === 'r' ? { ...receipt, imageRevision: 1, jobRevision: 1 } : receipt) }));
-    await expect(saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/new.jpg', 'r', false,
+    await expect(saveReceipt(doc.batch.id, replacement, 'camera/new.jpg', 'camera/new.jpg', 'r',
       { imageRevision: old.imageRevision ?? 0, jobRevision: old.jobRevision ?? 0 }))
       .rejects.toThrow('Receipt changed');
     expect(memory.files.has('doc/receipts/r-new-original.jpg')).toBe(false);
@@ -347,7 +299,7 @@ describe('local documents', () => {
       integrity: { state: 'incomplete', issues: ['image_edge_contact'], imageRevision: 1,
         assessmentRevision: 1, acknowledged: { imageRevision: 1, assessmentRevision: 1,
           issues: ['image_edge_contact'] } },
-    }, 'camera/new.jpg', 'camera/new.jpg', 'r', false,
+    }, 'camera/new.jpg', 'camera/new.jpg', 'r',
     { imageRevision: old.imageRevision ?? 0, jobRevision: old.jobRevision ?? 0 });
     const current = (await getDocument(doc.batch.id))!.receipts[0]!;
     expect(current.integrity).toMatchObject({ state: 'incomplete', issues: ['image_edge_contact'],

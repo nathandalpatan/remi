@@ -1,7 +1,8 @@
-import { columnWidthMm, moveColumnTile, packColumns, validateColumnLayout, type Batch, type ColumnItem, type ColumnLayout, type DuplicateDecision, type Receipt } from '@remi/core';
+import { packColumns, validateColumnLayout, type Batch, type ColumnItem, type ColumnLayout, type DuplicateDecision, type Receipt } from '@remi/core';
 import { Directory, File, Paths } from 'expo-file-system';
 import { openDatabaseAsync } from 'expo-sqlite';
-import { HOME_CURRENCY } from './claim';
+
+export const HOME_CURRENCY = 'NZD';
 
 export type ScanFilter = 'original' | 'colour' | 'bw';
 export type SavedReceipt = Receipt & {
@@ -32,10 +33,19 @@ const db = openDatabaseAsync('remi.db').then(async (connection) => {
   exportDir.create({ idempotent: true });
   return connection;
 });
+type Connection = Awaited<typeof db>;
 let writes: Promise<unknown> = Promise.resolve();
 
 export function newId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function receiptFromPhoto(photo: { uri: string; width: number; height: number }, batchId: string): Receipt {
+  return {
+    id: newId(), batchId, image: { uri: photo.uri, widthPx: photo.width, heightPx: photo.height },
+    merchant: null, date: null, category: null, amountCents: null, currency: null,
+    gstCents: null, fx: null, notes: '', confirmed: false,
+  };
 }
 
 function layoutItems(receipts: SavedReceipt[]): ColumnItem[] {
@@ -43,34 +53,10 @@ function layoutItems(receipts: SavedReceipt[]): ColumnItem[] {
     heightPx: receipt.image.heightPx, lines: receipt.ocrLines, breaks: receipt.breakFractions }));
 }
 
-function migrateLayout(receipts: SavedReceipt[]): ColumnLayout {
-  let layout = packColumns(layoutItems(receipts));
-  for (const receipt of receipts) for (const pin of receipt.placements ?? []) {
-    if (!Number.isInteger(pin.pageIndex) || !Number.isFinite(pin.xMm) || !Number.isFinite(pin.yMm)) continue;
-    const tile = layout.tiles.find((item) => item.receiptId === receipt.id && item.part === pin.part);
-    if (!tile) continue;
-    const pageIndex = Math.max(0, Math.min(pin.pageIndex, layout.pageCount));
-    const columnIndex = Math.max(0, Math.min(layout.columnCount - 1,
-      Math.round((pin.xMm - layout.spec.marginMm) / (columnWidthMm(layout.columnCount) + layout.spec.gapMm))));
-    const index = layout.tiles.filter((item) => item.pageIndex === pageIndex && item.columnIndex === columnIndex &&
-      item.yMm < pin.yMm).length;
-    layout = moveColumnTile(layout, receipt.id, pin.part, { pageIndex, columnIndex, index });
-  }
-  return layout;
-}
-
-function minorDigits(currency: string | null): number | null {
-  if (!currency) return null;
-  try {
-    const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits;
-    return Number.isInteger(digits) ? digits ?? null : null;
-  } catch { return null; }
-}
-
-function migrateReceipt(receipt: SavedReceipt): SavedReceipt {
+/** Fills the defaults every stored receipt relies on. */
+function normalizeReceipt(receipt: SavedReceipt): SavedReceipt {
   const imageRevision = receipt.imageRevision ?? 0;
-  const amountMinorUnits = receipt.amountMinorUnits !== undefined ? receipt.amountMinorUnits
-    : minorDigits(receipt.currency) === 2 ? receipt.amountCents : null;
+  const amountMinorUnits = receipt.amountMinorUnits ?? null;
   return {
     ...receipt,
     imageRevision,
@@ -80,32 +66,24 @@ function migrateReceipt(receipt: SavedReceipt): SavedReceipt {
     originalPhotoAvailable: receipt.originalPhotoAvailable ?? false,
     processingStatus: receipt.processingStatus ?? (receipt.processedFile ? 'ready' : 'queued'),
     financialVerification: receipt.financialVerification ?? {
-      // Legacy typing set confirmed automatically, so it is not evidence of review.
       amount: { status: amountMinorUnits === null ? 'unverified' : 'provisional' },
-      // The old editor also defaulted every receipt to NZD.
       currency: { status: 'unverified' },
     },
     integrity: receipt.integrity ?? {
-      state: 'needs_review', issues: ['legacy_not_assessed'], imageRevision, assessmentRevision: 0,
+      state: 'needs_review', issues: ['not_assessed'], imageRevision, assessmentRevision: 0,
     },
   };
 }
 
-function migrateDocument(doc: SavedDocument): SavedDocument {
-  const receipts = doc.receipts.map(migrateReceipt);
-  return {
-    ...doc,
-    receipts,
-    duplicateDecisions: doc.duplicateDecisions ?? [],
-    layout: doc.layout?.version === 1 ? doc.layout : migrateLayout(receipts),
-  };
+function normalizeDocument(doc: SavedDocument): SavedDocument {
+  return { ...doc, receipts: doc.receipts.map(normalizeReceipt), duplicateDecisions: doc.duplicateDecisions ?? [] };
 }
 
 function hydrate(doc: SavedDocument): SavedDocument {
-  const migrated = migrateDocument(doc);
+  const normalized = normalizeDocument(doc);
   return {
-    ...migrated,
-    receipts: migrated.receipts.map((receipt) => {
+    ...normalized,
+    receipts: normalized.receipts.map((receipt) => {
       const processed = receipt.processedFile ? new File(receiptDir, receipt.processedFile) : null;
       const source = new File(receiptDir, receipt.originalFile);
       const display = receipt.processingStatus === 'ready' && processed?.exists ? processed
@@ -126,6 +104,24 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
+async function read(connection: Connection, id: string): Promise<SavedDocument | null> {
+  const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
+  return row ? hydrate(JSON.parse(row.data) as SavedDocument) : null;
+}
+
+/** Saves `doc` as the next revision; an export alone does not count as a document change. */
+async function write(connection: Connection, doc: SavedDocument, newRevision = true): Promise<SavedDocument> {
+  if (newRevision) doc.revision += 1;
+  doc.updatedAt = new Date().toISOString();
+  const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), doc.batch.id);
+  if (result.changes !== 1) throw new Error('Document was not saved');
+  return doc;
+}
+
+function repack(doc: SavedDocument): void {
+  doc.layout = packColumns(layoutItems(doc.receipts), doc.layout.columnCount, doc.layout);
+}
+
 export async function listDocuments(): Promise<SavedDocument[]> {
   await writes;
   const rows = await (await db).getAllAsync<{ data: string }>('SELECT data FROM documents');
@@ -136,8 +132,7 @@ export async function listDocuments(): Promise<SavedDocument[]> {
 
 export async function getDocument(id: string): Promise<SavedDocument | null> {
   await writes;
-  const row = await (await db).getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-  return row ? hydrate(JSON.parse(row.data) as SavedDocument) : null;
+  return read(await db, id);
 }
 
 export function createDocument(): Promise<SavedDocument> {
@@ -153,21 +148,17 @@ export function createDocument(): Promise<SavedDocument> {
 export function updateDocument(id: string, change: (doc: SavedDocument) => SavedDocument): Promise<SavedDocument> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) throw new Error('Document no longer exists');
-    const current = hydrate(JSON.parse(row.data) as SavedDocument);
+    const current = await read(connection, id);
+    if (!current) throw new Error('Document no longer exists');
     const next = change(current);
     if (next.batch.id !== id) throw new Error('Document ID cannot change');
-    if (next.layout === current.layout) next.layout = packColumns(layoutItems(next.receipts), current.layout.columnCount, current.layout);
+    if (next.layout === current.layout) repack(next);
     const receiptIds = new Set(next.receipts.map((receipt) => receipt.id));
     next.duplicateDecisions = (next.duplicateDecisions ?? []).filter((decision) =>
       receiptIds.has(decision.leftId) && receiptIds.has(decision.rightId));
     if (!next.layout.needsBreak.length) validateColumnLayout(next.layout, layoutItems(next.receipts));
-    next.updatedAt = new Date().toISOString();
-    next.revision = current.revision + 1;
-    const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(next), id);
-    if (result.changes !== 1) throw new Error('Document was not saved');
-    return next;
+    next.revision = current.revision;
+    return write(connection, next);
   });
 }
 
@@ -186,13 +177,13 @@ async function copyReceiptImage(uri: string, fileName: string): Promise<string> 
   return target.uri;
 }
 
+/** Adds a reviewed receipt, or replaces `replaceId`'s image and fields with it as a new image revision. */
 export function saveReceipt(id: string, receipt: SavedReceipt, originalUri: string, processedUri: string, replaceId?: string,
-  preserveFields = false, expected?: { imageRevision: number; jobRevision: number }): Promise<SavedDocument> {
+  expected?: { imageRevision: number; jobRevision: number }): Promise<SavedDocument> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) throw new Error('Document no longer exists');
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
+    const doc = await read(connection, id);
+    if (!doc) throw new Error('Document no longer exists');
     if (replaceId) {
       const existing = doc.receipts.find((item) => item.id === replaceId);
       if (!existing) throw new Error('Receipt no longer exists');
@@ -215,33 +206,15 @@ export function saveReceipt(id: string, receipt: SavedReceipt, originalUri: stri
       doc.receipts = replaceId ? doc.receipts.map((item) => {
         if (item.id !== replaceId) return item;
         const imageRevision = (item.imageRevision ?? 0) + 1;
-        const financial = item.financialVerification;
-        const next = preserveFields ? {
-          ...item, originalFile: receipt.originalFile, processedFile: receipt.processedFile,
-          thumbnailFile: receipt.thumbnailFile, thumbnailUri: receipt.thumbnailUri, image: receipt.image,
-          filter: receipt.filter, processingStatus: 'ready' as const, ocrText: receipt.ocrText,
-          ocrLines: receipt.ocrLines, breakFractions: undefined, confirmed: false,
-          amountMinorUnits: item.amountMinorUnits ?? item.amountCents,
-          financialVerification: {
-            amount: { status: 'unverified' as const }, currency: { status: 'unverified' as const },
-            ...(financial?.merchant && { merchant: { status: 'unverified' as const } }),
-            ...(financial?.date && { date: { status: 'unverified' as const } }),
-            ...(financial?.gst && { gst: { status: 'unverified' as const } }),
-          },
-        } : receipt;
         const integrity = receipt.integrity?.imageRevision === imageRevision
           ? { ...receipt.integrity, acknowledged: undefined }
           : { state: 'needs_review' as const, issues: ['image_changed'], imageRevision,
             assessmentRevision: (item.integrity?.assessmentRevision ?? 0) + 1 };
-        return migrateReceipt({ ...next, id: item.id, imageRevision, jobRevision: (item.jobRevision ?? 0) + 1,
+        return normalizeReceipt({ ...receipt, id: item.id, imageRevision, jobRevision: (item.jobRevision ?? 0) + 1,
           integrity });
-      }) : [...doc.receipts, migrateReceipt(receipt)];
-      doc.layout = packColumns(layoutItems(doc.receipts), doc.layout.columnCount, doc.layout);
-      doc.revision += 1;
-      doc.updatedAt = new Date().toISOString();
-      const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-      if (result.changes !== 1) throw new Error('Document was not saved');
-      return doc;
+      }) : [...doc.receipts, normalizeReceipt(receipt)];
+      repack(doc);
+      return await write(connection, doc);
     } catch (error) {
       for (const fileName of created) {
         const file = new File(receiptDir, fileName);
@@ -256,25 +229,19 @@ export function saveReceipt(id: string, receipt: SavedReceipt, originalUri: stri
 export function queueReceipt(id: string, receipt: SavedReceipt, sourceUri: string): Promise<SavedDocument> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) throw new Error('Document no longer exists');
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
+    const doc = await read(connection, id);
+    if (!doc) throw new Error('Document no longer exists');
     if (doc.receipts.some((item) => item.id === receipt.id)) return doc;
     const sourceFile = new File(receiptDir, receipt.originalFile);
     const existed = sourceFile.exists;
     try {
       const source = await copyReceiptImage(sourceUri, receipt.originalFile);
-      const queued = migrateReceipt({ ...receipt, image: { ...receipt.image, uri: source },
+      doc.receipts.push(normalizeReceipt({ ...receipt, image: { ...receipt.image, uri: source },
         processedFile: undefined, thumbnailFile: undefined, thumbnailUri: undefined,
         processingStatus: 'queued', imageRevision: receipt.imageRevision ?? 0,
-        jobRevision: receipt.jobRevision ?? 0, confirmed: false });
-      doc.receipts.push(queued);
-      doc.layout = packColumns(layoutItems(doc.receipts), doc.layout.columnCount, doc.layout);
-      doc.revision += 1;
-      doc.updatedAt = new Date().toISOString();
-      const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-      if (result.changes !== 1) throw new Error('Document was not saved');
-      return doc;
+        jobRevision: receipt.jobRevision ?? 0, confirmed: false }));
+      repack(doc);
+      return await write(connection, doc);
     } catch (error) {
       if (!existed && sourceFile.exists) sourceFile.delete();
       throw error;
@@ -285,17 +252,12 @@ export function queueReceipt(id: string, receipt: SavedReceipt, sourceUri: strin
 export function claimNextReceipt(id: string, receiptId: string): Promise<SavedReceipt | null> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) return null;
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
-    const receipt = doc.receipts.find((item) => item.id === receiptId);
-    if (!receipt || receipt.processingStatus !== 'queued') return null;
+    const doc = await read(connection, id);
+    const receipt = doc?.receipts.find((item) => item.id === receiptId);
+    if (!doc || !receipt || receipt.processingStatus !== 'queued') return null;
     const next = { ...receipt, processingStatus: 'processing' as const, jobRevision: (receipt.jobRevision ?? 0) + 1 };
     doc.receipts = doc.receipts.map((item) => item.id === receiptId ? next : item);
-    doc.revision += 1;
-    doc.updatedAt = new Date().toISOString();
-    const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-    if (result.changes !== 1) throw new Error('Document was not saved');
+    await write(connection, doc);
     return next;
   });
 }
@@ -309,11 +271,9 @@ export function completeReceiptProcessing(id: string, receiptId: string, imageRe
   jobRevision: number, processedUri: string, updates: Partial<SavedReceipt>): Promise<SavedDocument | null> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) return null;
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
-    const current = doc.receipts.find((item) => item.id === receiptId);
-    if (!activeJob(current, imageRevision, jobRevision)) return null;
+    const doc = await read(connection, id);
+    const current = doc?.receipts.find((item) => item.id === receiptId);
+    if (!doc || !activeJob(current, imageRevision, jobRevision)) return null;
     if (!updates.image || !(updates.image.widthPx > 0 && updates.image.heightPx > 0)) {
       throw new Error('Processed receipt dimensions are required');
     }
@@ -327,7 +287,7 @@ export function completeReceiptProcessing(id: string, receiptId: string, imageRe
       const processed = await copyReceiptImage(processedUri, processedFile);
       const thumbnailUri = thumbnailFile && updates.thumbnailUri
         ? await copyReceiptImage(updates.thumbnailUri, thumbnailFile) : undefined;
-      const next = migrateReceipt({ ...current, ...updates,
+      const next = normalizeReceipt({ ...current, ...updates,
         id: current.id, batchId: current.batchId, originalFile: current.originalFile,
         captureSource: current.captureSource, originalPhotoAvailable: current.originalPhotoAvailable,
         sourceSha256: updates.sourceSha256 ?? current.sourceSha256, claimIncluded: current.claimIncluded,
@@ -338,12 +298,8 @@ export function completeReceiptProcessing(id: string, receiptId: string, imageRe
         integrity: updates.integrity ?? { state: 'needs_review', issues: ['not_assessed'], imageRevision, assessmentRevision: 0 },
       });
       doc.receipts = doc.receipts.map((item) => item.id === receiptId ? next : item);
-      doc.layout = packColumns(layoutItems(doc.receipts), doc.layout.columnCount, doc.layout);
-      doc.revision += 1;
-      doc.updatedAt = new Date().toISOString();
-      const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-      if (result.changes !== 1) throw new Error('Document was not saved');
-      return doc;
+      repack(doc);
+      return await write(connection, doc);
     } catch (error) {
       if (!existed && processedTarget.exists) processedTarget.delete();
       if (thumbnailTarget && !thumbnailExisted && thumbnailTarget.exists) thumbnailTarget.delete();
@@ -356,59 +312,41 @@ export function failReceiptProcessing(id: string, receiptId: string, imageRevisi
   jobRevision: number): Promise<SavedDocument | null> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) return null;
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
-    const current = doc.receipts.find((item) => item.id === receiptId);
-    if (!activeJob(current, imageRevision, jobRevision)) return null;
+    const doc = await read(connection, id);
+    if (!doc || !activeJob(doc.receipts.find((item) => item.id === receiptId), imageRevision, jobRevision)) return null;
     doc.receipts = doc.receipts.map((item) => item.id === receiptId ? {
       ...item, processingStatus: 'failed' as const,
       integrity: { state: 'processing_failed' as const, issues: ['processing_failed'],
         imageRevision, assessmentRevision: (item.integrity?.assessmentRevision ?? 0) + 1 },
     } : item);
-    doc.revision += 1;
-    doc.updatedAt = new Date().toISOString();
-    const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-    if (result.changes !== 1) throw new Error('Document was not saved');
-    return doc;
+    return write(connection, doc);
   });
 }
 
 export function retryReceiptProcessing(id: string, receiptId: string): Promise<SavedDocument | null> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) return null;
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
-    const current = doc.receipts.find((item) => item.id === receiptId);
-    if (!current || current.processingStatus !== 'failed' || !new File(receiptDir, current.originalFile).exists) return null;
+    const doc = await read(connection, id);
+    const current = doc?.receipts.find((item) => item.id === receiptId);
+    if (!doc || !current || current.processingStatus !== 'failed' || !new File(receiptDir, current.originalFile).exists) return null;
     doc.receipts = doc.receipts.map((item) => item.id === receiptId ? {
       ...item, processingStatus: 'queued' as const, jobRevision: (item.jobRevision ?? 0) + 1,
     } : item);
-    doc.revision += 1;
-    doc.updatedAt = new Date().toISOString();
-    const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-    if (result.changes !== 1) throw new Error('Document was not saved');
-    return doc;
+    return write(connection, doc);
   });
 }
 
 export function cancelQueuedReceipt(id: string, receiptId: string): Promise<SavedDocument | null> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) return null;
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
-    const current = doc.receipts.find((item) => item.id === receiptId);
-    if (!current || !['queued', 'processing'].includes(current.processingStatus)) return null;
+    const doc = await read(connection, id);
+    const current = doc?.receipts.find((item) => item.id === receiptId);
+    if (!doc || !current || !['queued', 'processing'].includes(current.processingStatus)) return null;
     doc.receipts = doc.receipts.filter((item) => item.id !== receiptId);
     doc.duplicateDecisions = (doc.duplicateDecisions ?? []).filter((decision) =>
       decision.leftId !== receiptId && decision.rightId !== receiptId);
-    doc.layout = packColumns(layoutItems(doc.receipts), doc.layout.columnCount, doc.layout);
-    doc.revision += 1;
-    doc.updatedAt = new Date().toISOString();
-    const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
-    if (result.changes !== 1) throw new Error('Document was not saved');
+    repack(doc);
+    await write(connection, doc);
     await cleanupFilesUnsafe();
     return doc;
   });
@@ -417,9 +355,8 @@ export function cancelQueuedReceipt(id: string, receiptId: string): Promise<Save
 export async function saveExport(id: string, revision: number, pdf: Uint8Array): Promise<SavedExport> {
   return enqueue(async () => {
     const connection = await db;
-    const row = await connection.getFirstAsync<{ data: string }>('SELECT data FROM documents WHERE id = ?', id);
-    if (!row) throw new Error('Document no longer exists');
-    const doc = hydrate(JSON.parse(row.data) as SavedDocument);
+    const doc = await read(connection, id);
+    if (!doc) throw new Error('Document no longer exists');
     if (doc.revision !== revision) throw new Error('Document changed during export; please export again');
     const item: SavedExport = { id: newId(), revision, file: `${id}-${newId()}.pdf`, createdAt: new Date().toISOString() };
     const file = new File(exportDir, item.file);
@@ -427,8 +364,7 @@ export async function saveExport(id: string, revision: number, pdf: Uint8Array):
     try {
       await file.write(pdf);
       doc.exports.push(item);
-      doc.updatedAt = item.createdAt;
-      await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?', JSON.stringify(doc), id);
+      await write(connection, doc, false);
       return item;
     } catch (error) {
       if (file.exists) file.delete();
@@ -465,23 +401,24 @@ async function cleanupFilesUnsafe(): Promise<void> {
   for (const item of exportDir.list()) if (item instanceof File && !exports.has(item.name)) item.delete();
 }
 
+/** Resumes interrupted jobs and removes unreferenced files; runs once at startup. */
 export async function recoverDocuments(): Promise<void> {
   await enqueue(async () => {
     const connection = await db;
     for (const row of await connection.getAllAsync<{ data: string }>('SELECT data FROM documents')) {
       const stored = JSON.parse(row.data) as SavedDocument;
-      const migrated = migrateDocument(stored);
-      migrated.receipts = migrated.receipts.map((receipt) => {
+      const recovered = normalizeDocument(stored);
+      recovered.receipts = recovered.receipts.map((receipt) => {
         const sourceExists = new File(receiptDir, receipt.originalFile).exists;
         const processedExists = !!receipt.processedFile && new File(receiptDir, receipt.processedFile).exists;
         const processingStatus = !sourceExists || receipt.processingStatus === 'ready' && !processedExists
           ? 'failed' : receipt.processingStatus === 'processing' ? 'queued' : receipt.processingStatus;
         return { ...receipt, processingStatus };
       });
-      if (JSON.stringify(migrated) !== JSON.stringify(stored)) {
+      if (JSON.stringify(recovered) !== JSON.stringify(stored)) {
         const result = await connection.runAsync('UPDATE documents SET data = ? WHERE id = ?',
-          JSON.stringify(migrated), migrated.batch.id);
-        if (result.changes !== 1) throw new Error('Document migration was not saved');
+          JSON.stringify(recovered), recovered.batch.id);
+        if (result.changes !== 1) throw new Error('Document recovery was not saved');
       }
     }
     await cleanupFilesUnsafe();

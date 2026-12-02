@@ -383,7 +383,7 @@ export default function App() {
         receipt.confirmed = receipt.financialVerification.amount.status === 'verified' &&
           receipt.financialVerification.currency.status === 'verified';
       }
-      const saved = await saveReceipt(active.batch.id, receipt, scan.originalUri, scan.processedUri, scan.replaceId, false,
+      const saved = await saveReceipt(active.batch.id, receipt, scan.originalUri, scan.processedUri, scan.replaceId,
         previous ? { imageRevision: previous.imageRevision ?? 0, jobRevision: previous.jobRevision ?? 0 } : undefined);
       setActive((current) => current?.batch.id === saved.batch.id && current.revision <= saved.revision ? saved : current);
       setSaveState('saved');

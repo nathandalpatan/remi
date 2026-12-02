@@ -31,11 +31,11 @@ this document, `packages/core/src/types.ts`, the RemiScan TypeScript bridge, and
   and evidence records contain alternatives and their image revision, not another
   authoritative value. Financial field verification is independent of integrity.
 - `amountMinorUnits` is the canonical integer amount. Currency is an ISO 4217
-  code or null; precision is validated against currency metadata. Legacy
-  `amountCents` and `fx` are read for migration, never used for new conversion.
-  Confirmed and provisional subtotals are grouped by currency.
+  code or null; precision is validated against currency metadata. `amountCents`
+  and `fx` are never used for conversion. Confirmed and provisional subtotals are
+  grouped by currency.
 - `claimIncluded` is independent of verification, integrity, and PDF selection.
-  Existing receipts default to included during migration.
+  Receipts without the flag are included.
 - `sourceSha256`, transaction ID, and OCR text are optional core-visible duplicate
   signals. Pairwise duplicate decisions live once on `SavedDocument`, not on
   each receipt.
@@ -52,11 +52,9 @@ this document, `packages/core/src/types.ts`, the RemiScan TypeScript bridge, and
 - Database writes serialize through the existing documents store. Cleanup only
   removes files after committed references have changed and retains queued source
   files. A failed replacement leaves the prior evidence and record intact.
-- Migration is idempotent and preserves IDs, order, images, layout, and metadata.
-  The old editor set `confirmed: true` automatically when a typed amount parsed,
-  so that flag cannot prove explicit review. Legacy amounts remain provisional
-  regardless of `confirmed`; currency requires review because the old UI
-  defaulted to NZD.
+- Loading a document only fills missing defaults (revisions, inclusion,
+  verification, integrity); it never changes IDs, order, images, or layout.
+  `confirmed` is not evidence of review; only verified financial fields are.
 
 ## Duplicates and export
 
