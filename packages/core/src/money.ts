@@ -60,18 +60,6 @@ export function centsToDecimal(cents: number): string {
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
 }
 
-/** 123456 -> "1,234.56". Human-readable, used in the PDF. */
-export function formatCents(cents: number): string {
-  return centsToDecimal(cents).replace(/\B(?=(\d{3})+\.)/g, ',');
-}
-
-/** Converts a foreign amount into home-currency cents, rounding once at the end. */
-export function convertCents(amountCents: number, rate: number): number {
-  assertCents(amountCents);
-  if (!(rate > 0) || !Number.isFinite(rate)) throw new RangeError(`Invalid exchange rate: ${rate}`);
-  return Math.round(amountCents * rate);
-}
-
 /**
  * GST contained in a GST-inclusive price. NZ GST is 15%, i.e. 3/23 of the total.
  * The rate is in basis points so the arithmetic stays in integers.

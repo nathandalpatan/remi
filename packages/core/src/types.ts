@@ -1,4 +1,3 @@
-import type { TilePlacement } from './layout.js';
 import type { TextLine } from './column-layout.js';
 
 /** ISO 4217 currency code, e.g. "NZD". */
@@ -60,7 +59,6 @@ export interface ImageProcessingMetadata {
   sourceToOutput?: number[];
   rotation: number;
   filter: 'original' | 'colour' | 'bw';
-  marginFraction?: number;
   selectedImage: 'original' | 'processed';
 }
 
@@ -128,10 +126,6 @@ export interface Receipt {
   integrity?: IntegrityAssessment;
   imageProcessing?: ImageProcessingMetadata;
   claimIncluded?: boolean;
-  /** Print width the user chose; absent or null means guess from the photo's shape. */
-  printWidthMm?: number | null;
-  /** Tiles the user dragged into place; the rest are packed automatically. */
-  placements?: TilePlacement[];
   /** Text positions in the processed image, normalized from its top edge. */
   ocrLines?: TextLine[];
   /** User-confirmed safe continuation positions in the processed image. */

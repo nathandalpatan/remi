@@ -1,11 +1,11 @@
 import { PDFDocument, PDFPage } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
-import { ExportBlockedError, moveColumnTile, packColumns, renderClaimPdf, renderReceiptPdf, toCsv, type Batch } from '../src/index.js';
+import { ExportBlockedError, moveColumnTile, packColumns, renderReceiptPdf, toCsv, type Batch } from '../src/index.js';
 import { makeReceipt, solidPng } from './fixtures.js';
 
 const batch: Batch = { id: 'b1', name: 'October travel', createdAt: '2026-11-01T09:00:00Z', homeCurrency: 'NZD' };
 
-describe('renderClaimPdf', () => {
+describe('renderReceiptPdf', () => {
   it('writes a cover page followed by the packed pages', async () => {
     const receipts = Array.from({ length: 7 }, (_, i) =>
       makeReceipt({
@@ -15,7 +15,7 @@ describe('renderClaimPdf', () => {
       }),
     );
     const images = new Map(receipts.map((r, i) => [r.image.uri, solidPng(r.image.widthPx, r.image.heightPx, [i * 30, 100, 200])]));
-    const bytes = await renderClaimPdf({ batch, receipts, loadImage: async (uri) => images.get(uri)! });
+    const bytes = await renderReceiptPdf({ batch, receipts, loadImage: async (uri) => images.get(uri)! });
 
     const pdf = await PDFDocument.load(bytes);
     const expectedPages = packColumns(receipts.map((r) => ({ id: r.id, widthPx: r.image.widthPx, heightPx: r.image.heightPx }))).pageCount;
@@ -28,14 +28,14 @@ describe('renderClaimPdf', () => {
       amount: { status: 'provisional' },
       currency: { status: 'verified', evidence: { source: 'user', imageRevision: 0 } },
     } })];
-    await expect(renderClaimPdf({ batch, receipts, loadImage: async () => new Uint8Array() })).rejects.toBeInstanceOf(
+    await expect(renderReceiptPdf({ batch, receipts, loadImage: async () => new Uint8Array() })).rejects.toBeInstanceOf(
       ExportBlockedError,
     );
   });
 
   it('rejects unsupported image formats', async () => {
     await expect(
-      renderClaimPdf({ batch, receipts: [makeReceipt({ image: { uri: 'r', widthPx: 120, heightPx: 180 } })], loadImage: async () => new Uint8Array([1, 2, 3]) }),
+      renderReceiptPdf({ batch, receipts: [makeReceipt({ image: { uri: 'r', widthPx: 120, heightPx: 180 } })], loadImage: async () => new Uint8Array([1, 2, 3]) }),
     ).rejects.toThrow(/Unsupported image format/);
   });
 
@@ -46,7 +46,7 @@ describe('renderClaimPdf', () => {
     const layout = moveColumnTile(original, 'b', 1, { pageIndex: 1, columnIndex: 1, index: 0 });
     const draw = vi.spyOn(PDFPage.prototype, 'drawImage');
     try {
-      const bytes = await renderClaimPdf({ batch, receipts, layout, loadImage: async () => solidPng(120, 180, [20, 30, 40]) });
+      const bytes = await renderReceiptPdf({ batch, receipts, layout, loadImage: async () => solidPng(120, 180, [20, 30, 40]) });
       const pdf = await PDFDocument.load(bytes);
       expect(pdf.getPageCount()).toBe(1 + layout.pageCount);
       expect(draw).toHaveBeenCalledTimes(layout.tiles.length);

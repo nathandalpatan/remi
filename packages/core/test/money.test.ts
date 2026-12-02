@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   centsToDecimal,
-  convertCents,
   currencyMinorDigits,
-  formatCents,
   formatMinorUnits,
   gstFromInclusive,
   parseAmountToCents,
@@ -31,8 +29,7 @@ describe('parseAmountToCents', () => {
 describe('formatting', () => {
   it('formats cents', () => {
     expect(centsToDecimal(123456)).toBe('1234.56');
-    expect(formatCents(123456789)).toBe('1,234,567.89');
-    expect(formatCents(-5)).toBe('-0.05');
+    expect(centsToDecimal(-5)).toBe('-0.05');
   });
 
   it('rejects non-integer cents', () => expect(() => centsToDecimal(1.5)).toThrow(RangeError));
@@ -69,11 +66,6 @@ describe('currency minor units', () => {
     expect(parseAmountToMinorUnits('1.2345', 'KWD')).toBeNull();
     expect(parseAmountToMinorUnits('999999999999999999', 'NZD')).toBeNull();
   });
-});
-
-describe('convertCents', () => {
-  it('rounds once to the nearest cent', () => expect(convertCents(1000, 1.08765)).toBe(1088));
-  it('rejects a bad rate', () => expect(() => convertCents(1000, 0)).toThrow(RangeError));
 });
 
 describe('gstFromInclusive', () => {

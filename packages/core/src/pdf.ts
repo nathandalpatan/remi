@@ -94,12 +94,6 @@ export async function renderReceiptPdf(options: RenderOptions): Promise<Uint8Arr
   return doc.save();
 }
 
-/** Compatibility entry point for existing claim callers. */
-export function renderClaimPdf(options: RenderOptions): Promise<Uint8Array> {
-  return renderReceiptPdf({ ...options, config: options.config ??
-    { mode: 'reimbursement', includeSummary: true, listExcluded: false } });
-}
-
 function selectReceipts(receipts: Receipt[], ids: string[]): Receipt[] {
   const selected = new Set(ids);
   if (selected.size !== ids.length || receipts.filter((receipt) => selected.has(receipt.id)).length !== selected.size) {

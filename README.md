@@ -16,9 +16,7 @@ A mobile app that lets you photograph receipts, automatically packs many of them
 │ extract.ts     OCR text → suggested total / GST / date / merchant (+confidence) │
 │ duplicates.ts  same merchant + date + amount + currency → warn                  │
 │ totals.ts      claim total in home currency, GST, blocking issues               │
-│ layout.ts      pack mixed-width photos, keep pinned ones, split long receipts   │
 │ column-layout.ts  resolve editable 1–3 column A4 pages and safe breaks          │
-│ drag.ts        validate a dragged receipt's drop → placements to save           │
 │ pdf.ts         claim PDF: cover sheet + packed receipt pages                    │
 │ cover.ts       cover sheet: numbered rows + total                               │
 │ csv.ts         one row per receipt for finance-system import                    │
@@ -39,11 +37,11 @@ Key decisions:
 ## Usage
 
 ```ts
-import { extractFields, findDuplicates, renderClaimPdf, toCsv } from '@remi/core';
+import { extractFields, findDuplicates, renderReceiptPdf, toCsv } from '@remi/core';
 
 const suggested = extractFields(ocrText); // show as editable fields
 const duplicates = findDuplicates([...existingReceipts, ...newReceipts]);
-const pdf = await renderClaimPdf({ batch, receipts, loadImage: (uri) => readFileBytes(uri) });
+const pdf = await renderReceiptPdf({ batch, receipts, loadImage: (uri) => readFileBytes(uri) });
 const csv = toCsv(receipts, batch.homeCurrency);
 ```
 
