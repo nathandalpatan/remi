@@ -1,4 +1,4 @@
-import { currencyMinorDigits, extractFieldCandidates, extractFields, formatMinorUnits, parseAmountToCents, parseAmountToMinorUnits, revalidateFinancialEvidence, summarizeClaim, type ColumnCount, type ExportConfig, type Receipt } from '@remi/core';
+import { currencyMinorDigits, formatMinorUnits, parseAmountToCents, parseAmountToMinorUnits, revalidateFinancialEvidence, summarizeClaim, type ColumnCount, type ExportConfig, type Receipt } from '@remi/core';
 import { CameraView } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
@@ -16,7 +16,7 @@ import { DocumentHome } from './src/DocumentHome';
 import { AddReceipts } from './src/AddReceipts';
 import { RemiCamera } from './src/RemiCamera';
 import { pickGalleryReceipts, scanQuickReceipts } from './src/capture';
-import { processQueuedImage } from './src/scanPipeline';
+import { fieldsFromRecognition, processQueuedImage } from './src/scanPipeline';
 import { ExportScreen } from './src/ExportScreen';
 import { theme } from './src/theme';
 import type { ColumnLayout } from '@remi/core';
@@ -332,7 +332,6 @@ export default function App() {
       const originalExtension = scan.originalUri.match(/\.([a-z0-9]+)(?:\?|$)/i)?.[1]?.toLowerCase();
       const originalFile = `${scan.id}-original.${originalExtension && ['jpg', 'jpeg', 'png', 'heic', 'heif'].includes(originalExtension) ? originalExtension : 'jpg'}`;
       const processedFile = `${scan.id}-processed.jpg`;
-      const fields = extractFields(scan.ocrText);
       const previous = scan.replaceId ? active.receipts.find((item) => item.id === scan.replaceId) : undefined;
       const imageRevision = previous ? (previous.imageRevision ?? 0) + 1 : 0;
       const receipt = previous
@@ -346,10 +345,7 @@ export default function App() {
         receipt.thumbnailFile = `${scan.id}-thumb.jpg`;
         receipt.thumbnailUri = thumb.uri;
       } catch (error) { Alert.alert('Thumbnail unavailable', 'The full image will be used in the editor.'); }
-      const currency = fields.currency?.value ?? null;
-      let amountMinorUnits: number | null = null;
-      try { if (currency && currencyMinorDigits(currency) === 2) amountMinorUnits = fields.totalCents?.value ?? null; }
-      catch { /* The currency remains unresolved until review. */ }
+      const suggested = fieldsFromRecognition({ text: scan.ocrText, lines: scan.ocrLines }, imageRevision);
       const integrity = scan.integrity
         ? { ...scan.integrity, imageRevision, assessmentRevision: (previous?.integrity?.assessmentRevision ?? 0) + 1,
           acknowledged: undefined }
@@ -363,14 +359,7 @@ export default function App() {
         imageProcessing: scan.imageProcessing ?? { corners: scan.corners, sourceWidth: scan.sourceWidth, sourceHeight: scan.sourceHeight,
           outputWidth: scan.width, outputHeight: scan.height, rotation: scan.rotation, filter: scan.filter,
           selectedImage: 'processed' },
-        ...(!scan.preserveFields ? {
-          merchant: fields.merchant?.value ?? null, date: fields.date?.value ?? null,
-          amountCents: fields.totalCents?.value ?? null, amountMinorUnits,
-          currency, gstCents: fields.gstCents?.value ?? null, transactionId: null, confirmed: false,
-          financialVerification: { amount: { status: amountMinorUnits === null ? 'unverified' : 'provisional' },
-            currency: { status: currency === null ? 'unverified' : 'provisional' },
-            candidates: extractFieldCandidates(scan.ocrText, imageRevision) },
-        } : {}),
+        ...(!scan.preserveFields ? { ...suggested, transactionId: null, confirmed: false } : {}),
       });
       if (previous) {
         const before = previous.imageProcessing;
@@ -379,7 +368,7 @@ export default function App() {
           : scan.rotation !== (before?.rotation ?? 0) ? 'rotation' : 'enhancement';
         receipt.financialVerification = revalidateFinancialEvidence(previous, {
           ...receipt, financialVerification: { ...receipt.financialVerification!,
-            candidates: extractFieldCandidates(scan.ocrText, imageRevision) } }, change);
+            candidates: suggested.financialVerification!.candidates } }, change);
         receipt.confirmed = receipt.financialVerification.amount.status === 'verified' &&
           receipt.financialVerification.currency.status === 'verified';
       }

@@ -6,7 +6,7 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock('../modules/remi-scan/src', () => native);
 
-import { originalToWorkingTransform, processQueuedImage } from './scanPipeline';
+import { fieldsFromRecognition, originalToWorkingTransform, processQueuedImage } from './scanPipeline';
 
 const source = {
   id: 'r', batchId: 'b', image: { uri: 'source.jpg', widthPx: 1000, heightPx: 1500 },
@@ -193,5 +193,21 @@ describe('originalToWorkingTransform', () => {
       { uri: 'working.jpg', width: 200, height: 150 }, false)).toBeUndefined();
     expect(originalToWorkingTransform({ rawWidth: 400, rawHeight: 300, orientation: 1 },
       { uri: 'working.jpg', width: 200, height: 140 }, false)).toBeUndefined();
+  });
+});
+
+describe('fieldsFromRecognition', () => {
+  it('pairs a split total label with its amount from OCR boxes on every scan path', () => {
+    // Text alone has no labelled total, so it would guess the larger discount line.
+    const recognition = { text: 'Total incl GST\n23.00\nDiscount 30.00', lines: [
+      { text: 'Total incl GST', left: 0.1, right: 0.5, top: 0.5, bottom: 0.55 },
+      { text: '23.00', left: 0.7, right: 0.9, top: 0.5, bottom: 0.55 },
+      { text: 'Discount 30.00', left: 0.1, right: 0.9, top: 0.6, bottom: 0.65 },
+    ] };
+    const fields = fieldsFromRecognition(recognition, 2);
+    expect(fields.amountCents).toBe(2300);
+    expect(fields.financialVerification?.amount.status).toBe('unverified');
+    expect(fields.financialVerification?.candidates).toContainEqual(expect.objectContaining({
+      field: 'amount', value: 2300, evidence: { source: 'ocr', imageRevision: 2, lineIndexes: [0, 1] } }));
   });
 });

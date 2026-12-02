@@ -1,4 +1,4 @@
-import { currencyMinorDigits, extractFieldCandidates, extractFields } from '@remi/core';
+import { extractFieldCandidates, extractFields, minorDigitsOrNull } from '@remi/core';
 import { describeReceiptSource, detectReceipt, hashReceiptSource, processImage, recognizeReceipt, type Corners, type Detection, type RecognizedReceipt, type SourceDescription } from '../modules/remi-scan/src';
 import type { SavedReceipt } from './documents';
 
@@ -86,6 +86,27 @@ function assess(detection: Detection | null, source: SavedReceipt, issues: strin
     assessmentRevision: (source.integrity?.assessmentRevision ?? 0) + 1 };
 }
 
+/** OCR suggestions for one image revision; none of them counts as verified. */
+export function fieldsFromRecognition(recognition: RecognizedReceipt, imageRevision: number): Partial<SavedReceipt> {
+  const options = { ocrLines: recognition.lines };
+  const fields = extractFields(recognition.text, options);
+  const currency = fields.currency?.value ?? null;
+  const amountMinorUnits = minorDigitsOrNull(currency) === 2 ? fields.totalCents?.value ?? null : null;
+  return {
+    merchant: fields.merchant?.value ?? null,
+    date: fields.date?.value ?? null,
+    amountCents: fields.totalCents?.value ?? null,
+    amountMinorUnits,
+    currency,
+    gstCents: fields.gstCents?.value ?? null,
+    financialVerification: {
+      amount: { status: amountMinorUnits === null ? 'unverified' : 'provisional' },
+      currency: { status: currency === null ? 'unverified' : 'provisional' },
+      candidates: extractFieldCandidates(recognition.text, imageRevision, options),
+    },
+  };
+}
+
 /** One on-device path for gallery, Remi Camera, and Quick Scan sources. */
 export async function processQueuedImage(source: SavedReceipt, working: WorkingImage): Promise<{
   processedUri: string;
@@ -144,15 +165,6 @@ export async function processQueuedImage(source: SavedReceipt, working: WorkingI
     }
   }
   if (!recognition.text.trim()) issues.push('no_text_recognized');
-  const fields = extractFields(recognition.text, { ocrLines: recognition.lines });
-  const currency = fields.currency?.value ?? null;
-  let amountMinorUnits: number | null = null;
-  if (currency && fields.totalCents) {
-    try { if (currencyMinorDigits(currency) === 2) amountMinorUnits = fields.totalCents.value; }
-    catch { issues.push('unsupported_currency'); }
-  }
-  const imageRevision = source.imageRevision ?? 0;
-  const candidates = extractFieldCandidates(recognition.text, imageRevision, { ocrLines: recognition.lines });
   let sourceSha256: string | undefined;
   try { sourceSha256 = await hashReceiptSource(source.image.uri); }
   catch { issues.push('source_hash_failed'); }
@@ -163,17 +175,7 @@ export async function processQueuedImage(source: SavedReceipt, working: WorkingI
       sourceSha256,
       ocrText: recognition.text,
       ocrLines: recognition.lines,
-      merchant: fields.merchant?.value ?? null,
-      date: fields.date?.value ?? null,
-      amountCents: fields.totalCents?.value ?? null,
-      amountMinorUnits,
-      currency,
-      gstCents: fields.gstCents?.value ?? null,
-      financialVerification: {
-        amount: { status: amountMinorUnits === null ? 'unverified' : 'provisional' },
-        currency: { status: currency === null ? 'unverified' : 'provisional' },
-        candidates,
-      },
+      ...fieldsFromRecognition(recognition, source.imageRevision ?? 0),
       integrity: assess(detection, source, issues),
       imageProcessing: {
         corners: processed.uri !== working.uri ? crop : null,
