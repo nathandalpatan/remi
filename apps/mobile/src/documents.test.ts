@@ -106,6 +106,14 @@ describe('local documents', () => {
     expect(await listDocuments()).toEqual([]);
   });
 
+  it('removes cached receipt copies at startup without touching other cache files', async () => {
+    memory.files.set('cache/remi-scan.jpg', new Uint8Array([1]));
+    memory.files.set('cache/remi-preview-doc-1.pdf', new Uint8Array([2]));
+    memory.files.set('cache/other-library.bin', new Uint8Array([3]));
+    await recoverDocuments();
+    expect([...memory.files.keys()].filter((path) => path.startsWith('cache/'))).toEqual(['cache/other-library.bin']);
+  });
+
   it('does not create a receipt when the processed image copy fails', async () => {
     const doc = await createDocument();
     memory.files.set('camera/original.jpg', new Uint8Array([1]));

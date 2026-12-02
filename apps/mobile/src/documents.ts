@@ -401,7 +401,7 @@ async function cleanupFilesUnsafe(): Promise<void> {
   for (const item of exportDir.list()) if (item instanceof File && !exports.has(item.name)) item.delete();
 }
 
-/** Resumes interrupted jobs and removes unreferenced files; runs once at startup. */
+/** Resumes interrupted jobs and removes leftovers; runs once at startup, before any job or preview exists. */
 export async function recoverDocuments(): Promise<void> {
   await enqueue(async () => {
     const connection = await db;
@@ -422,5 +422,10 @@ export async function recoverDocuments(): Promise<void> {
       }
     }
     await cleanupFilesUnsafe();
+    // Scans, previews and CSVs in the cache are copies of receipt data; saved receipts live in receiptDir.
+    // Best effort: a cache the OS is clearing must not stop documents from opening.
+    try {
+      for (const item of Paths.cache.list()) if (item instanceof File && item.name.startsWith('remi-')) item.delete();
+    } catch { /* Retried on the next start. */ }
   });
 }
