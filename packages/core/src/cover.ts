@@ -1,7 +1,7 @@
 import type { PDFDocument, PDFPage } from 'pdf-lib';
 import type { PageSpec } from './layout.js';
 import { formatMinorUnits } from './money.js';
-import { PT_PER_MM, fitText, toWinAnsi, type Fonts } from './pdf-text.js';
+import { PT_PER_MM, fitText, toWinAnsi, wrapText, type Fonts } from './pdf-text.js';
 import { receiptAmountMinorUnits, type ClaimSummary } from './totals.js';
 import type { Batch, Receipt } from './types.js';
 
@@ -28,22 +28,11 @@ export function drawCover(
     const font = bold ? fonts.bold : fonts.regular;
     const size = bold ? 10 : 9;
     const available = width - 2 * margin - indent;
-    const words = toWinAnsi(value).split(/\s+/);
-    let row = '';
-    const draw = (text: string) => {
+    for (const row of wrapText(font, size, value, available)) {
       if (y < margin + lineHeight) newPage();
-      page.drawText(fitText(font, size, text, available),
-        { x: margin + indent, y, font, size });
+      page.drawText(fitText(font, size, row, available), { x: margin + indent, y, font, size });
       y -= lineHeight;
-    };
-    for (const word of words) {
-      const next = row ? `${row} ${word}` : word;
-      if (row && font.widthOfTextAtSize(next, size) > available) {
-        draw(row);
-        row = word;
-      } else row = next;
     }
-    if (row) draw(row);
   };
   const receiptAmount = (receipt: Receipt) => {
     const amount = receiptAmountMinorUnits(receipt);

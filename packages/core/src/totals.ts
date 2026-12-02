@@ -1,4 +1,4 @@
-import { currencyMinorDigits } from './money.js';
+import { currencyMinorDigits, minorDigitsOrNull } from './money.js';
 import { findDuplicates } from './duplicates.js';
 import type { CurrencyCode, DuplicateDecision, FinancialField, FinancialFieldVerification, FinancialVerification, Receipt } from './types.js';
 
@@ -33,9 +33,8 @@ export interface ClaimSummary {
 
 export function receiptAmountMinorUnits(receipt: Receipt): number | null {
   if (receipt.amountMinorUnits !== undefined) return receipt.amountMinorUnits;
-  if (!receipt.currency || receipt.amountCents === null || !Number.isSafeInteger(receipt.amountCents)) return null;
-  try { return currencyMinorDigits(receipt.currency) === 2 ? receipt.amountCents : null; }
-  catch { return null; }
+  if (receipt.amountCents === null || !Number.isSafeInteger(receipt.amountCents)) return null;
+  return minorDigitsOrNull(receipt.currency) === 2 ? receipt.amountCents : null;
 }
 
 /** Carry confirmation to a new image revision only when its evidence remains consistent. */
@@ -98,7 +97,8 @@ function add(map: Record<string, number>, currency: string, amount: number): voi
   if (!Number.isSafeInteger(map[currency])) throw new RangeError(`Total exceeds integer precision for ${currency}`);
 }
 
-function resolvedStrongPair(left: Receipt, right: Receipt, decisions: DuplicateDecision[]): boolean {
+/** True when the user kept both receipts of this pair at their current image revisions. */
+export function resolvedStrongPair(left: Receipt, right: Receipt, decisions: DuplicateDecision[]): boolean {
   return decisions.some((decision) => decision.resolution === 'keep_both' &&
     decision.leftId === left.id && decision.rightId === right.id &&
     decision.leftImageRevision === (left.imageRevision ?? 0) &&
@@ -137,8 +137,7 @@ export function summarizeClaim(
     else if (!verified(receipt.financialVerification?.amount, imageRevision)) issue('amount-unverified');
     if (!receipt.currency) issue('missing-currency');
     else {
-      try { currencyMinorDigits(receipt.currency); }
-      catch { issue('invalid-currency'); }
+      if (minorDigitsOrNull(receipt.currency) === null) issue('invalid-currency');
       if (!verified(receipt.financialVerification?.currency, imageRevision)) issue('currency-unverified');
     }
     if (!hasCurrentIntegrity(receipt)) issue('integrity-unreviewed');

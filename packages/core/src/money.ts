@@ -21,6 +21,13 @@ export function currencyMinorDigits(currency: string): number {
   return digits;
 }
 
+/** Minor-unit digits, or null for an unknown currency code. */
+export function minorDigitsOrNull(currency: string | null | undefined): number | null {
+  if (!currency) return null;
+  try { return currencyMinorDigits(currency); }
+  catch { return null; }
+}
+
 /** Parses an amount to the currency's integer minor unit without floating point. */
 export function parseAmountToMinorUnits(input: string, currency: string): number | null {
   const digits = currencyMinorDigits(currency);

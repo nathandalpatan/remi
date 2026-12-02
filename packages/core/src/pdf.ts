@@ -13,7 +13,7 @@ import {
 import { drawCover } from './cover.js';
 import { packColumns, validateColumnLayout, type ColumnCount, type ColumnLayout } from './column-layout.js';
 import { A4_PORTRAIT, type PageSpec, type Tile } from './layout.js';
-import { GREY, LIGHT_GREY, PT_PER_MM, fitText, toWinAnsi } from './pdf-text.js';
+import { GREY, LIGHT_GREY, PT_PER_MM, fitText, toWinAnsi, wrapText } from './pdf-text.js';
 import { summarizeClaim, type ReceiptIssue } from './totals.js';
 import type { Batch, DuplicateDecision, Receipt } from './types.js';
 
@@ -127,29 +127,14 @@ function drawWarnings(doc: PDFDocument, spec: PageSpec, fonts: { regular: PDFFon
   let y = spec.heightMm * PT_PER_MM - margin;
   page.drawText('Image integrity warnings', { x: margin, y, font: fonts.bold, size: 14 });
   y -= 25;
-  for (const warning of warnings) {
-    const available = spec.widthMm * PT_PER_MM - 2 * margin;
-    let row = '';
-    for (const word of toWinAnsi(warning).split(/\s+/)) {
-      const next = row ? `${row} ${word}` : word;
-      if (row && fonts.regular.widthOfTextAtSize(next, 9) > available) {
-        if (y < margin + 16) {
-          page = doc.addPage([spec.widthMm * PT_PER_MM, spec.heightMm * PT_PER_MM]);
-          y = spec.heightMm * PT_PER_MM - margin;
-        }
-        page.drawText(fitText(fonts.regular, 9, row, available), { x: margin, y, font: fonts.regular, size: 9 });
-        y -= 16;
-        row = word;
-      } else row = next;
+  const available = spec.widthMm * PT_PER_MM - 2 * margin;
+  for (const row of warnings.flatMap((warning) => wrapText(fonts.regular, 9, warning, available))) {
+    if (y < margin + 16) {
+      page = doc.addPage([spec.widthMm * PT_PER_MM, spec.heightMm * PT_PER_MM]);
+      y = spec.heightMm * PT_PER_MM - margin;
     }
-    if (row) {
-      if (y < margin + 16) {
-        page = doc.addPage([spec.widthMm * PT_PER_MM, spec.heightMm * PT_PER_MM]);
-        y = spec.heightMm * PT_PER_MM - margin;
-      }
-      page.drawText(fitText(fonts.regular, 9, row, available), { x: margin, y, font: fonts.regular, size: 9 });
-      y -= 16;
-    }
+    page.drawText(fitText(fonts.regular, 9, row, available), { x: margin, y, font: fonts.regular, size: 9 });
+    y -= 16;
   }
 }
 

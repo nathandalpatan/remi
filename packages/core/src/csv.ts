@@ -1,4 +1,4 @@
-import { centsToDecimal, currencyMinorDigits, formatMinorUnits } from './money.js';
+import { centsToDecimal, formatMinorUnits, minorDigitsOrNull } from './money.js';
 import { receiptAmountMinorUnits, summarizeClaim } from './totals.js';
 import type { CurrencyCode, DuplicateDecision, Receipt } from './types.js';
 
@@ -22,7 +22,7 @@ const HEADER = [
 export function toCsv(receipts: Receipt[], homeCurrency: CurrencyCode,
   duplicateDecisions: DuplicateDecision[] = []): string {
   const rows = summarizeClaim(receipts, homeCurrency, duplicateDecisions).lines.map(({ number, receipt, homeAmountCents, eligible }) => {
-    const digits = receipt.currency ? recognizedMinorDigits(receipt.currency) : null;
+    const digits = minorDigitsOrNull(receipt.currency);
     const amount = digits === null ? null : receiptAmountMinorUnits(receipt);
     return [
       String(number),
@@ -46,11 +46,6 @@ export function toCsv(receipts: Receipt[], homeCurrency: CurrencyCode,
 
 function money(cents: number | null): string {
   return cents === null ? '' : centsToDecimal(cents);
-}
-
-function recognizedMinorDigits(currency: CurrencyCode): number | null {
-  try { return currencyMinorDigits(currency); }
-  catch { return null; }
 }
 
 /**

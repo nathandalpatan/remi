@@ -22,6 +22,21 @@ export function toWinAnsi(text: string): string {
     .replace(/[^\x20-\x7e\xa0-\xff€…–—‘’“”•·]/g, '?');
 }
 
+/** Word-wraps WinAnsi text into rows no wider than `maxWidth`; draw each row with `fitText`. */
+export function wrapText(font: PDFFont, size: number, text: string, maxWidth: number): string[] {
+  const rows: string[] = [];
+  let row = '';
+  for (const word of toWinAnsi(text).split(/\s+/)) {
+    const next = row ? `${row} ${word}` : word;
+    if (row && font.widthOfTextAtSize(next, size) > maxWidth) {
+      rows.push(row);
+      row = word;
+    } else row = next;
+  }
+  if (row) rows.push(row);
+  return rows;
+}
+
 export function fitText(font: PDFFont, size: number, text: string, maxWidth: number): string {
   if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
   let end = text.length;
