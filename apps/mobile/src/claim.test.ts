@@ -1,18 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  render: vi.fn(), manipulate: vi.fn(), recognize: vi.fn(),
+  render: vi.fn(), manipulate: vi.fn(), recognize: vi.fn(), csv: vi.fn(), write: vi.fn(), share: vi.fn(),
 }));
-vi.mock('@remi/core', () => ({ renderReceiptPdf: mocks.render }));
+vi.mock('@remi/core', () => ({ renderReceiptPdf: mocks.render, toCsv: mocks.csv }));
 vi.mock('expo-image-manipulator', () => ({
   manipulateAsync: mocks.manipulate,
   SaveFormat: { JPEG: 'jpeg', PNG: 'png' },
 }));
 vi.mock('../modules/remi-scan/src', () => ({ recognizeReceipt: mocks.recognize }));
-vi.mock('expo-file-system', () => ({ File: class {}, Paths: { cache: 'cache' } }));
-vi.mock('expo-sharing', () => ({ shareAsync: vi.fn() }));
+vi.mock('expo-file-system', () => ({ File: class {
+  uri: string;
+  constructor(parent: string, name: string) { this.uri = `${parent}/${name}`; }
+  write(content: string) { return mocks.write(this.uri, content); }
+}, Paths: { cache: 'cache' } }));
+vi.mock('expo-sharing', () => ({ shareAsync: mocks.share }));
 
-import { renderPdf } from './claim';
+import { renderPdf, shareCsv } from './claim';
 import type { Batch, Receipt } from '@remi/core';
 
 const batch: Batch = { id: 'b', name: 'Claim', createdAt: '2026-11-14', homeCurrency: 'NZD' };
@@ -63,5 +67,16 @@ describe('renderPdf source selection', () => {
       layout as never, { mode: 'image_only', receiptIds: ['r'] });
     expect(mocks.manipulate).not.toHaveBeenCalled();
     expect(mocks.render.mock.calls[0]![0].layout).toBe(layout);
+  });
+});
+
+describe('shareCsv', () => {
+  it('shares the claim CSV built from the document receipts and duplicate decisions', async () => {
+    mocks.csv.mockReturnValue('csv rows');
+    const decisions = [{ leftId: 'a', rightId: 'r', leftImageRevision: 0, rightImageRevision: 0, resolution: 'keep_both' as const }];
+    await shareCsv(batch, [receipt], decisions);
+    expect(mocks.csv).toHaveBeenCalledWith([receipt], 'NZD', decisions);
+    expect(mocks.write).toHaveBeenCalledWith('cache/remi-b.csv', 'csv rows');
+    expect(mocks.share).toHaveBeenCalledWith('cache/remi-b.csv', expect.objectContaining({ mimeType: 'text/csv' }));
   });
 });

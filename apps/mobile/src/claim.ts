@@ -1,4 +1,4 @@
-import { renderReceiptPdf, type Batch, type ColumnLayout, type DuplicateDecision, type ExportConfig, type Receipt } from '@remi/core';
+import { renderReceiptPdf, toCsv, type Batch, type ColumnLayout, type DuplicateDecision, type ExportConfig, type Receipt } from '@remi/core';
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Sharing from 'expo-sharing';
@@ -59,6 +59,12 @@ export async function renderPdf(batch: Batch, receipts: Receipt[], layout?: Colu
 
 export async function sharePdf(uri: string): Promise<void> {
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+}
+
+export async function shareCsv(batch: Batch, receipts: Receipt[], duplicateDecisions?: DuplicateDecision[]): Promise<void> {
+  const file = new File(Paths.cache, `remi-${batch.id}.csv`);
+  await file.write(toCsv(receipts, batch.homeCurrency, duplicateDecisions));
+  await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', UTI: 'public.comma-separated-values-text' });
 }
 
 export async function previewPdf(batch: Batch, receipts: Receipt[], layout: ColumnLayout | undefined, revision: number,

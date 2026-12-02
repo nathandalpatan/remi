@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { processImage, recognizeReceipt, type Corners } from './modules/remi-scan/src';
-import { HOME_CURRENCY, previewPdf, receiptFromPhoto, renderPdf, sharePdf } from './src/claim';
+import { HOME_CURRENCY, previewPdf, receiptFromPhoto, renderPdf, shareCsv, sharePdf } from './src/claim';
 import { cancelQueuedReceipt, claimNextReceipt, cleanupFiles, completeReceiptProcessing, createDocument, deleteDocument, exportUri, failReceiptProcessing, getDocument, listDocuments, newId, originalUri, queueReceipt, recoverDocuments, retryReceiptProcessing, saveExport, saveReceipt, updateDocument, type SavedDocument, type SavedReceipt, type ScanFilter } from './src/documents';
 import { ScanPreview, type PendingScan } from './src/ScanPreview';
 import { BreakEditor } from './src/BreakEditor';
@@ -433,6 +433,14 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function shareClaimCsv() {
+    if (!active || busy) return;
+    setBusy(true);
+    try { await shareCsv(active.batch, active.receipts, active.duplicateDecisions); }
+    catch (error) { Alert.alert('CSV export failed', String(error)); }
+    finally { setBusy(false); }
+  }
+
   async function saveLayout(layout: ColumnLayout): Promise<boolean> {
     return !!(await commit((doc) => ({ ...doc, layout })));
   }
@@ -520,6 +528,7 @@ export default function App() {
       onCancel={() => setAddMenu(false)} />
     : exportOpen && active ? <ExportScreen document={active} busy={busy} onBack={() => setExportOpen(false)}
       onPreview={(config) => { void previewDocument(config); }} onExport={(config) => { void exportDocument(config); }}
+      onShareCsv={() => { void shareClaimCsv(); }}
       onReview={(receipt) => { setExportOpen(false); editReceipt(receipt); }}
       onInclude={(id, included) => { void commit((doc) => ({ ...doc, receipts: doc.receipts.map((receipt) =>
         receipt.id === id ? { ...receipt, claimIncluded: included } : receipt) })); }} />

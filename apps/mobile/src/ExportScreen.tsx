@@ -5,12 +5,13 @@ import { originalUri, type SavedDocument, type SavedReceipt } from './documents'
 import { BreakEditor } from './BreakEditor';
 import { theme } from './theme';
 
-export function ExportScreen({ document, busy, onBack, onPreview, onExport, onReview, onInclude }: {
+export function ExportScreen({ document, busy, onBack, onPreview, onExport, onShareCsv, onReview, onInclude }: {
   document: SavedDocument;
   busy: boolean;
   onBack: () => void;
   onPreview: (config: ExportConfig) => void;
   onExport: (config: ExportConfig) => void;
+  onShareCsv: () => void;
   onReview: (receipt: SavedReceipt) => void;
   onInclude: (id: string, included: boolean) => void;
 }) {
@@ -115,6 +116,8 @@ export function ExportScreen({ document, busy, onBack, onPreview, onExport, onRe
       <Pressable disabled={!canPreview} onPress={() => onPreview(config)} style={[styles.button, !canPreview && styles.disabled]}><Text style={styles.buttonText}>Preview</Text></Pressable>
       <Pressable disabled={!canPreview} onPress={() => onExport(config)} style={[styles.button, !canPreview && styles.disabled]}><Text style={styles.buttonText}>Export PDF</Text></Pressable>
     </View>
+    {mode === 'reimbursement' && <Pressable disabled={!canPreview} onPress={onShareCsv}>
+      <Text style={[styles.link, !canPreview && styles.disabled]}>Share CSV for finance import</Text></Pressable>}
   </ScrollView>;
 }
 
