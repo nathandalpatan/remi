@@ -3,8 +3,8 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import type { SavedDocument } from './documents';
 import { theme } from './theme';
 
-export function DocumentHome({ documents, busy, onCreate, onScan, onImport, onOpen, onShare, exportUri }: {
-  documents: SavedDocument[]; busy: boolean; onCreate: () => void; onScan: () => void; onImport: () => void;
+export function DocumentHome({ documents, busy, onCreate, onAdd, onOpen, onShare, exportUri }: {
+  documents: SavedDocument[]; busy: boolean; onCreate: () => void; onAdd: () => void;
   onOpen: (doc: SavedDocument) => void; onShare: (uri: string) => void;
   exportUri: (file: SavedDocument['exports'][number]) => string;
 }) {
@@ -38,7 +38,7 @@ export function DocumentHome({ documents, busy, onCreate, onScan, onImport, onOp
           <Text style={styles.chevron}>›</Text>
         </Pressable>)}
         {visible.length === 0 && <Text style={styles.empty}>No documents here yet.</Text>}
-        <View style={styles.quickActions}><Pressable onPress={onScan}><Text style={styles.quickText}>＋ Add receipts to a new document</Text></Pressable><Pressable onPress={onImport}><Text style={styles.quickText}>Import from gallery</Text></Pressable></View>
+        <View style={styles.quickActions}><Pressable onPress={onAdd}><Text style={styles.quickText}>＋ Add receipts to a new document</Text></Pressable></View>
       </> : tab === 'exports' ? <>
         <Text style={styles.title}>Exports</Text><Text style={styles.meta}>Your PDF versions stay available after editing a draft.</Text>
         {exports.map(({ doc, file }) => <Pressable key={file.id} onPress={() => onShare(exportUri(file))} style={styles.exportRow}><Text style={styles.pdfIcon}>PDF</Text><View style={{ flex: 1 }}><Text style={styles.docTitle}>{doc.batch.name}.pdf</Text><Text style={styles.meta}>{file.createdAt.slice(0, 10)} · version {doc.exports.indexOf(file) + 1}</Text></View><Text style={styles.chevron}>›</Text></Pressable>)}
@@ -48,7 +48,7 @@ export function DocumentHome({ documents, busy, onCreate, onScan, onImport, onOp
     {tab === 'documents' && <Pressable disabled={busy} onPress={onCreate} style={styles.fab} accessibilityLabel="Create document"><Text style={styles.fabText}>＋</Text></Pressable>}
     <View style={styles.nav}>
       <Pressable onPress={() => setTab('documents')} style={styles.navItem}><Text style={[styles.navIcon, tab === 'documents' && styles.navActive]}>▤</Text><Text style={[styles.navLabel, tab === 'documents' && styles.navActive]}>Documents</Text></Pressable>
-      <Pressable onPress={onScan} style={styles.navItem}><Text style={styles.navIcon}>⌗</Text><Text style={styles.navLabel}>Add receipts</Text></Pressable>
+      <Pressable onPress={onAdd} style={styles.navItem}><Text style={styles.navIcon}>⌗</Text><Text style={styles.navLabel}>Add receipts</Text></Pressable>
       <Pressable onPress={() => setTab('exports')} style={styles.navItem}><Text style={[styles.navIcon, tab === 'exports' && styles.navActive]}>⇩</Text><Text style={[styles.navLabel, tab === 'exports' && styles.navActive]}>Exports</Text></Pressable>
       <Pressable onPress={() => setTab('profile')} style={styles.navItem}><Text style={[styles.navIcon, tab === 'profile' && styles.navActive]}>♙</Text><Text style={[styles.navLabel, tab === 'profile' && styles.navActive]}>Profile</Text></Pressable>
     </View>

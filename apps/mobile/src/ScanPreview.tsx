@@ -24,7 +24,6 @@ export type PendingScan = {
   replaceId?: string;
   captureSource?: CaptureSource;
   originalPhotoAvailable?: boolean;
-  source: 'camera' | 'gallery';
 };
 
 function Corner({ x, y, width, height, onDragEnd }: {
@@ -80,7 +79,7 @@ export function ScanPreview({ scan, busy, onProcess, onConfirm, onCancel, onRepl
 
   return <ScrollView contentContainerStyle={styles.root}>
     <View style={styles.header}><Pressable onPress={onCancel} style={styles.backButton}><Text style={styles.back}>‹</Text></Pressable><Text style={styles.title}>Scan Preview</Text></View>
-    <Text style={styles.hint}>{scan.source === 'gallery' && !scan.corners ? 'Corners were not found. Adjust them before adding.' : 'Check that all printed text is visible.'}</Text>
+    <Text style={styles.hint}>{!scan.corners ? 'Corners were not found. Adjust them before adding.' : 'Check that all printed text is visible.'}</Text>
     <View style={styles.frame}><ScrollView horizontal contentContainerStyle={{ alignItems: 'center' }}>
       <ScrollView contentContainerStyle={{ justifyContent: 'center', minHeight: 390 }}>
         <View style={{ width: imageWidth * (zoomed ? 2 : 1), height: imageHeight * (zoomed ? 2 : 1) }}>

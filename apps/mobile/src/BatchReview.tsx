@@ -1,4 +1,4 @@
-import { findDuplicates, formatMinorUnits, summarizeClaim } from '@remi/core';
+import { findDuplicates, formatMinorUnits, resolvedStrongPair, type ClaimSummary } from '@remi/core';
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { SavedDocument, SavedReceipt } from './documents';
@@ -6,6 +6,7 @@ import { theme } from './theme';
 
 type Props = {
   document: SavedDocument;
+  summary: ClaimSummary;
   onEdit: (receipt: SavedReceipt) => void;
   onReviewImage: (receipt: SavedReceipt) => void;
   onReplace: (receipt: SavedReceipt) => void;
@@ -18,12 +19,11 @@ type Props = {
 };
 
 export function BatchReview(props: Props) {
-  const { document: doc } = props;
+  const { document: doc, summary } = props;
   const [filter, setFilter] = useState<'all' | 'image' | 'financial' | 'duplicates' | 'processing'>('all');
   const [expandedPair, setExpandedPair] = useState<string | null>(null);
   const [shownReceipts, setShownReceipts] = useState(10);
   const [shownPairs, setShownPairs] = useState(10);
-  const summary = summarizeClaim(doc.receipts, doc.batch.homeCurrency, doc.duplicateDecisions ?? []);
   const duplicates = findDuplicates(doc.receipts);
   const duplicateIds = new Set(duplicates.flatMap((pair) => [pair.left.id, pair.right.id]));
   const high = doc.receipts.filter((receipt) => receipt.processingStatus === 'ready' &&
@@ -87,10 +87,7 @@ export function BatchReview(props: Props) {
     </Pressable>}
     {(filter === 'all' || filter === 'duplicates') && duplicates.slice(0, shownPairs).map((pair) => {
       const key = `${pair.left.id}:${pair.right.id}`;
-      const kept = doc.duplicateDecisions?.some((decision) => decision.resolution === 'keep_both' &&
-        decision.leftId === pair.left.id && decision.rightId === pair.right.id &&
-        decision.leftImageRevision === (pair.left.imageRevision ?? 0) &&
-        decision.rightImageRevision === (pair.right.imageRevision ?? 0));
+      const kept = resolvedStrongPair(pair.left, pair.right, doc.duplicateDecisions ?? []);
       return <View key={key} style={styles.card}>
       <Text style={styles.name}>{pair.severity} duplicate candidate{kept ? ' · kept as separate purchases' : ''}</Text>
       <View style={styles.row}><Image source={{ uri: pair.left.image.uri }} style={styles.thumb} />

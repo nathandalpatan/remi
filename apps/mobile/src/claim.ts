@@ -4,30 +4,6 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as Sharing from 'expo-sharing';
 import { recognizeReceipt } from '../modules/remi-scan/src';
 
-export const HOME_CURRENCY = 'NZD';
-
-export function newBatch(): Batch {
-  const createdAt = new Date().toISOString();
-  return { id: createdAt, name: `Expenses ${createdAt.slice(0, 10)}`, createdAt, homeCurrency: HOME_CURRENCY };
-}
-
-export function receiptFromPhoto(photo: { uri: string; width: number; height: number }, batchId: string): Receipt {
-  return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    batchId,
-    image: { uri: photo.uri, widthPx: photo.width, heightPx: photo.height },
-    merchant: null,
-    date: null,
-    category: null,
-    amountCents: null,
-    currency: HOME_CURRENCY,
-    gstCents: null,
-    fx: null,
-    notes: '',
-    confirmed: false,
-  };
-}
-
 export async function renderPdf(batch: Batch, receipts: Receipt[], layout?: ColumnLayout,
   config?: ExportConfig, duplicateDecisions?: DuplicateDecision[]): Promise<Uint8Array> {
   const originalIds = new Set(config?.mode === 'image_only'
@@ -42,16 +18,12 @@ export async function renderPdf(batch: Batch, receipts: Receipt[], layout?: Colu
         ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG,
     });
     const image = { uri: normalized.uri, widthPx: normalized.width, heightPx: normalized.height };
-    try {
-      const recognition = await recognizeReceipt(image.uri);
-      prepared.push({ ...receipt, image, ocrLines: recognition.lines.map(({ top, bottom }) => ({ top, bottom })),
-        breakFractions: originalBreaks?.[receipt.id]?.imageRevision === (receipt.imageRevision ?? 0)
-          ? originalBreaks[receipt.id]!.fractions : undefined });
-    } catch {
-      prepared.push({ ...receipt, image, ocrLines: undefined,
-        breakFractions: originalBreaks?.[receipt.id]?.imageRevision === (receipt.imageRevision ?? 0)
-          ? originalBreaks[receipt.id]!.fractions : undefined });
-    }
+    // Without OCR boxes only a manual break can split a long original.
+    const ocrLines = await recognizeReceipt(image.uri)
+      .then((recognition) => recognition.lines.map(({ top, bottom }) => ({ top, bottom })), () => undefined);
+    const breaks = originalBreaks?.[receipt.id];
+    prepared.push({ ...receipt, image, ocrLines,
+      breakFractions: breaks?.imageRevision === (receipt.imageRevision ?? 0) ? breaks.fractions : undefined });
   }
   return renderReceiptPdf({ batch, receipts: prepared, config, duplicateDecisions,
     loadImage: (uri) => new File(uri).bytes(), ...(layout && !originalIds.size ? { layout } : {}) });

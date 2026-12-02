@@ -14,8 +14,7 @@ type Props = {
   saveState: 'saved' | 'saving' | 'failed';
   onBack: () => void;
   onTitle: (title: string) => void;
-  onScan: () => void;
-  onImport: () => void;
+  onAdd: () => void;
   onEdit: (receipt: SavedReceipt) => void;
   onReplace: (receipt: SavedReceipt) => void;
   onRotate: (receipt: SavedReceipt) => void;
@@ -25,7 +24,6 @@ type Props = {
   onReorder: (ids: string[]) => void;
   onDeleteDocument: () => void;
   onLayout: (layout: ColumnLayout) => Promise<boolean>;
-  onPreview: () => void;
   onExport: () => void;
   onShare: (uri: string) => void;
   onRetry?: () => void;
@@ -215,7 +213,7 @@ export function DocumentEditor(props: Props) {
     <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.summary}>Confirmed: {Object.entries(summary.confirmedByCurrency).map(([currency, amount]) => `${formatMinorUnits(amount, currency)} ${currency}`).join(' · ') || 'none'}{summary.isFinal ? '' : ' · Claim not final'}</Text>
       {!!Object.keys(summary.provisionalByCurrency).length && <Text style={styles.status}>Provisional: {Object.entries(summary.provisionalByCurrency).map(([currency, amount]) => `${formatMinorUnits(amount, currency)} ${currency}`).join(' · ')}</Text>}
-      <BatchReview document={doc} onEdit={props.onEdit} onReviewImage={props.onReviewImage}
+      <BatchReview document={doc} summary={summary} onEdit={props.onEdit} onReviewImage={props.onReviewImage}
         onReplace={props.onReplace} onRetry={props.onRetryReceipt} onCancel={props.onCancelReceipt}
         onInclude={props.onSetClaimIncluded} onAcknowledge={props.onAcknowledgeIntegrity}
         onKeepBoth={props.onKeepBoth} onConfirmHigh={props.onConfirmHighConfidence} />
@@ -257,9 +255,9 @@ export function DocumentEditor(props: Props) {
         <View style={styles.actionRow}><Pressable onPress={() => props.onEdit(receipt)}><Text style={styles.link}>View & edit</Text></Pressable><Pressable onPress={() => props.onReplace(receipt)}><Text style={styles.link}>Replace</Text></Pressable><Pressable onPress={() => props.onRotate(receipt)}><Text style={styles.link}>Rotate</Text></Pressable><Pressable onPress={() => props.onDelete(receipt.id)}><Text style={styles.danger}>Remove</Text></Pressable></View>
         <View style={styles.actionRow}>{(['left', 'right', 'up', 'down', 'previous', 'next'] as const).map((direction) => <Pressable key={direction} onPress={() => accessibleMove(direction)} accessibilityLabel={`Move receipt ${direction}`} style={styles.moveButton}><Text style={styles.moveText}>{direction}</Text></Pressable>)}</View>
       </View>}
-      <View style={styles.row}><Pressable onPress={props.onImport} style={styles.secondary}><Text style={styles.secondaryText}>＋ Add receipt</Text></Pressable><Pressable onPress={() => propose(null)} style={styles.secondary}><Text style={styles.secondaryText}>✦ Optimise layout</Text></Pressable></View>
-      <View style={styles.row}><Pressable onPress={props.onScan}><Text style={styles.link}>Scan receipt</Text></Pressable>{undo && doc.revision === undo.revision && <Pressable onPress={() => { void props.onLayout(undo.layout).then((ok) => { if (ok) setUndo(null); }); }}><Text style={styles.link}>Undo layout</Text></Pressable>}</View>
-      <View style={styles.row}><Pressable disabled={!!proposal || !props.canExport || props.busy} onPress={props.onPreview} style={styles.secondary}><Text style={styles.secondaryText}>Export options</Text></Pressable><Pressable disabled={!!proposal || !props.canExport || props.busy} onPress={props.onExport} style={[styles.primary, (!!proposal || !props.canExport || props.busy) && styles.disabled]}><Text style={styles.primaryText}>↓ Export PDF</Text></Pressable></View>
+      <View style={styles.row}><Pressable onPress={props.onAdd} style={styles.secondary}><Text style={styles.secondaryText}>＋ Add receipts</Text></Pressable><Pressable onPress={() => propose(null)} style={styles.secondary}><Text style={styles.secondaryText}>✦ Optimise layout</Text></Pressable></View>
+      {undo && doc.revision === undo.revision && <Pressable onPress={() => { void props.onLayout(undo.layout).then((ok) => { if (ok) setUndo(null); }); }}><Text style={styles.link}>Undo layout</Text></Pressable>}
+      <View style={styles.row}><Pressable disabled={!!proposal || !props.canExport || props.busy} onPress={props.onExport} style={[styles.primary, (!!proposal || !props.canExport || props.busy) && styles.disabled]}><Text style={styles.primaryText}>↓ Export…</Text></Pressable></View>
       {summary.issues.length > 0 && <Text style={styles.warningText}>Included receipts have unresolved issues. Image-only export remains available.</Text>}
       {doc.exports.map((file, index) => <Pressable key={file.id} onPress={() => props.onShare(props.exportUri(file))}><Text style={styles.link}>Share PDF version {index + 1} · {file.createdAt.slice(0, 10)}</Text></Pressable>)}
       <Pressable onPress={() => setManage((value) => !value)}><Text style={styles.link}>{manage ? 'Hide receipt list' : 'Manage receipt order and selection'}</Text></Pressable>

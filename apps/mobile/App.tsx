@@ -1,5 +1,4 @@
-import { currencyMinorDigits, formatMinorUnits, parseAmountToCents, parseAmountToMinorUnits, revalidateFinancialEvidence, summarizeClaim, type ColumnCount, type ExportConfig, type Receipt } from '@remi/core';
-import { CameraView } from 'expo-camera';
+import { formatMinorUnits, minorDigitsOrNull, parseAmountToCents, parseAmountToMinorUnits, revalidateFinancialEvidence, type ColumnCount, type ExportConfig, type Receipt } from '@remi/core';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
@@ -7,8 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { processImage, recognizeReceipt, type Corners } from './modules/remi-scan/src';
-import { HOME_CURRENCY, previewPdf, receiptFromPhoto, renderPdf, shareCsv, sharePdf } from './src/claim';
-import { cancelQueuedReceipt, claimNextReceipt, cleanupFiles, completeReceiptProcessing, createDocument, deleteDocument, exportUri, failReceiptProcessing, getDocument, listDocuments, newId, originalUri, queueReceipt, recoverDocuments, retryReceiptProcessing, saveExport, saveReceipt, updateDocument, type SavedDocument, type SavedReceipt, type ScanFilter } from './src/documents';
+import { previewPdf, renderPdf, shareCsv, sharePdf } from './src/claim';
+import { cancelQueuedReceipt, claimNextReceipt, cleanupFiles, completeReceiptProcessing, createDocument, deleteDocument, exportUri, failReceiptProcessing, getDocument, listDocuments, newId, originalUri, queueReceipt, receiptFromPhoto, recoverDocuments, retryReceiptProcessing, saveExport, saveReceipt, updateDocument, type SavedDocument, type SavedReceipt, type ScanFilter } from './src/documents';
 import { ScanPreview, type PendingScan } from './src/ScanPreview';
 import { BreakEditor } from './src/BreakEditor';
 import { DocumentEditor } from './src/DocumentEditor';
@@ -31,16 +30,33 @@ type WorkingScan = PendingScan & {
 };
 
 function gstUsesCents(currency: string | null): boolean {
-  if (!currency) return false;
-  try { return currencyMinorDigits(currency) === 2; }
-  catch { return false; }
+  return minorDigitsOrNull(currency) === 2;
+}
+
+function imageSize(uri: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
+}
+
+/** Keeps the photo's own extension for known image types so the stored file opens correctly. */
+function imageExtension(uri: string): string {
+  const extension = uri.match(/\.([a-z0-9]+)(?:\?|$)/i)?.[1]?.toLowerCase();
+  return extension && ['jpg', 'jpeg', 'png', 'heic', 'heif'].includes(extension) ? extension : 'jpg';
+}
+
+/** Receipts to render, with the earliest source image swapped in where the export asks for it. */
+function exportReceipts(doc: SavedDocument, config: ExportConfig): SavedReceipt[] {
+  const useOriginal = new Set(config.mode === 'image_only' ? config.originalIds ?? [] : []);
+  return doc.receipts.map((receipt) => useOriginal.has(receipt.id)
+    ? { ...receipt, image: { uri: originalUri(receipt),
+      widthPx: receipt.imageProcessing?.sourceWidth ?? receipt.image.widthPx,
+      heightPx: receipt.imageProcessing?.sourceHeight ?? receipt.image.heightPx },
+      ocrLines: undefined, breakFractions: undefined } : receipt);
 }
 
 export default function App() {
   const [documents, setDocuments] = useState<SavedDocument[]>([]);
   const [active, setActive] = useState<SavedDocument | null>(null);
   const [scan, setScan] = useState<WorkingScan | null>(null);
-  const [scanPages, setScanPages] = useState<string[]>([]);
   const [editing, setEditing] = useState<SavedReceipt | null>(null);
   const [breaking, setBreaking] = useState<{ receipt: SavedReceipt; columns: ColumnCount } | null>(null);
   const [amountText, setAmountText] = useState('');
@@ -109,7 +125,7 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function createAndAdd(source: 'camera' | 'gallery') {
+  async function createAndAdd() {
     const doc = await create();
     if (doc) setAddMenu(true);
   }
@@ -124,12 +140,9 @@ export default function App() {
     try {
       for (const uri of uris) {
         try {
-          const size = await new Promise<{ width: number; height: number }>((resolve, reject) =>
-            Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
-          const receipt = receiptFromPhoto({ uri, ...size }, documentId) as SavedReceipt;
-          const extension = uri.match(/\.([a-z0-9]+)(?:\?|$)/i)?.[1]?.toLowerCase();
+          const receipt = receiptFromPhoto({ uri, ...await imageSize(uri) }, documentId) as SavedReceipt;
           Object.assign(receipt, {
-            originalFile: `${receipt.id}-r0-original.${extension && ['jpg', 'jpeg', 'png', 'heic', 'heif'].includes(extension) ? extension : 'jpg'}`,
+            originalFile: `${receipt.id}-r0-original.${imageExtension(uri)}`,
             processedFile: undefined, filter: 'original', processingStatus: 'queued', ocrText: '',
             imageRevision: 0, jobRevision: 0, captureSource,
             originalPhotoAvailable: captureSource !== 'system_scanner',
@@ -160,8 +173,7 @@ export default function App() {
         try {
           const source = originalUri(job);
           const working = job.captureSource === 'system_scanner'
-            ? await new Promise<{ uri: string; width: number; height: number }>((resolve, reject) =>
-              Image.getSize(source, (width, height) => resolve({ uri: source, width, height }), reject))
+            ? { uri: source, ...await imageSize(source) }
             : await galleryWorkingImage(source);
           const result = await processQueuedImage(job, working);
           await completeReceiptProcessing(pending.documentId, job.id, job.imageRevision ?? 0,
@@ -244,59 +256,44 @@ export default function App() {
     setEditing(null);
     setBreaking(null);
     setScan(null);
-    setScanPages([]);
     setActive(null);
     await refresh();
   }
 
   async function galleryWorkingImage(uri: string) {
-    const size = await new Promise<{ width: number; height: number }>((resolve, reject) => Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
+    const size = await imageSize(uri);
     const actions: ImageManipulator.Action[] = Math.max(size.width, size.height) > 3000
       ? [{ resize: size.width >= size.height ? { width: 3000 } : { height: 3000 } }]
       : [];
     return ImageManipulator.manipulateAsync(uri, actions, { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
   }
 
-  async function preparePage(uri: string, source: 'camera' | 'gallery', replaceId?: string) {
+  async function preparePage(uri: string, replaceId: string) {
     if (!active) throw new Error('Open a document before scanning');
-    const originalSize = await new Promise<{ width: number; height: number }>((resolve, reject) =>
-      Image.getSize(uri, (width, height) => resolve({ width, height }), reject));
-    const working = source === 'gallery' ? await galleryWorkingImage(uri) : null;
-    const sourceUri = working?.uri ?? uri;
-    const sourceSize = working ?? originalSize;
+    const originalSize = await imageSize(uri);
+    const working = await galleryWorkingImage(uri);
     const base = receiptFromPhoto({ uri, width: originalSize.width, height: originalSize.height }, active.batch.id) as SavedReceipt;
     Object.assign(base, { originalFile: 'pending.jpg', filter: 'original', processingStatus: 'processing', ocrText: '',
-      captureSource: source === 'camera' ? 'system_scanner' : 'gallery', imageRevision: 0, jobRevision: 0 });
-    const result = await processQueuedImage(base, { uri: sourceUri, width: sourceSize.width, height: sourceSize.height });
+      captureSource: 'gallery', imageRevision: 0, jobRevision: 0 });
+    const result = await processQueuedImage(base, working);
     const processed = result.updates.image!;
-    const captureSource = source === 'camera' ? 'system_scanner' : 'gallery';
-    setScan({ id: newId(), originalUri: uri, sourceUri, processedUri: result.processedUri,
+    setScan({ id: newId(), originalUri: uri, sourceUri: working.uri, processedUri: result.processedUri,
       initialProcessedUri: result.processedUri, integrity: result.updates.integrity,
-      imageProcessing: result.updates.imageProcessing, captureSource,
-      originalPhotoAvailable: captureSource !== 'system_scanner',
-      width: processed.widthPx, height: processed.heightPx, sourceWidth: sourceSize.width, sourceHeight: sourceSize.height,
+      imageProcessing: result.updates.imageProcessing, captureSource: 'gallery', originalPhotoAvailable: true,
+      width: processed.widthPx, height: processed.heightPx, sourceWidth: working.width, sourceHeight: working.height,
       corners: result.updates.imageProcessing?.corners as Corners | null ?? null,
       filter: result.updates.imageProcessing?.filter ?? 'original', rotation: 0,
       ocrText: result.updates.ocrText ?? '', ocrLines: result.updates.ocrLines ?? [],
-      sourceSha256: result.updates.sourceSha256, source, replaceId });
+      sourceSha256: result.updates.sourceSha256, replaceId });
   }
 
-  async function addImage(source: 'camera' | 'gallery', replaceId?: string, target = active) {
-    if (!target || busy) return;
+  /** Picks a gallery photo to replace a receipt's image, reviewed in ScanPreview before saving. */
+  async function addImage(replaceId: string) {
+    if (!active || busy) return;
     setBusy(true);
     try {
-      if (source === 'camera') {
-        const result = await CameraView.scanDocumentAsync();
-        if (result?.pages.length) {
-          setScanPages(result.pages.slice(1));
-          await preparePage(result.pages[0], 'camera', replaceId);
-        } else if (!CameraView.isDocumentScannerAvailable) {
-          Alert.alert('Scanner unavailable', 'Choose a photo from the gallery on this device.');
-        }
-      } else {
-        const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
-        if (!result.canceled && result.assets[0]) await preparePage(result.assets[0].uri, 'gallery', replaceId);
-      }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+      if (!result.canceled && result.assets[0]) await preparePage(result.assets[0].uri, replaceId);
     } catch (error) { Alert.alert('Scan failed', String(error)); }
     finally { setBusy(false); }
   }
@@ -329,8 +326,7 @@ export default function App() {
     setBusy(true);
     setSaveState('saving');
     try {
-      const originalExtension = scan.originalUri.match(/\.([a-z0-9]+)(?:\?|$)/i)?.[1]?.toLowerCase();
-      const originalFile = `${scan.id}-original.${originalExtension && ['jpg', 'jpeg', 'png', 'heic', 'heif'].includes(originalExtension) ? originalExtension : 'jpg'}`;
+      const originalFile = `${scan.id}-original.${imageExtension(scan.originalUri)}`;
       const processedFile = `${scan.id}-processed.jpg`;
       const previous = scan.replaceId ? active.receipts.find((item) => item.id === scan.replaceId) : undefined;
       const imageRevision = previous ? (previous.imageRevision ?? 0) + 1 : 0;
@@ -377,11 +373,7 @@ export default function App() {
       setActive((current) => current?.batch.id === saved.batch.id && current.revision <= saved.revision ? saved : current);
       setSaveState('saved');
       cleanupFiles().catch((error) => Alert.alert('Cleanup failed', String(error)));
-      if (scanPages.length) {
-        const [next, ...rest] = scanPages;
-        setScanPages(rest);
-        await preparePage(next, 'camera');
-      } else setScan(null);
+      setScan(null);
     } catch (error) {
       setSaveState('failed');
       Alert.alert('Receipt was not saved', String(error));
@@ -401,13 +393,7 @@ export default function App() {
     if (!active || busy) return;
     setBusy(true);
     try {
-      const useOriginal = config.mode === 'image_only' ? new Set(config.originalIds ?? []) : new Set<string>();
-      const receipts = active.receipts.map((receipt) => useOriginal.has(receipt.id)
-        ? { ...receipt, image: { uri: originalUri(receipt),
-          widthPx: receipt.imageProcessing?.sourceWidth ?? receipt.image.widthPx,
-          heightPx: receipt.imageProcessing?.sourceHeight ?? receipt.image.heightPx },
-          ocrLines: undefined, breakFractions: undefined } : receipt);
-      const pdf = await renderPdf(active.batch, receipts, useOriginal.size ? undefined : active.layout,
+      const pdf = await renderPdf(active.batch, exportReceipts(active, config), active.layout,
         config, active.duplicateDecisions);
       const item = await saveExport(active.batch.id, active.revision, pdf);
       await refresh(active.batch.id);
@@ -420,13 +406,7 @@ export default function App() {
     if (!active || busy) return;
     setBusy(true);
     try {
-      const useOriginal = config.mode === 'image_only' ? new Set(config.originalIds ?? []) : new Set<string>();
-      const receipts = active.receipts.map((receipt) => useOriginal.has(receipt.id)
-        ? { ...receipt, image: { uri: originalUri(receipt),
-          widthPx: receipt.imageProcessing?.sourceWidth ?? receipt.image.widthPx,
-          heightPx: receipt.imageProcessing?.sourceHeight ?? receipt.image.heightPx },
-          ocrLines: undefined, breakFractions: undefined } : receipt);
-      await previewPdf(active.batch, receipts, useOriginal.size ? undefined : active.layout,
+      await previewPdf(active.batch, exportReceipts(active, config), active.layout,
         active.revision, config, active.duplicateDecisions);
     }
     catch (error) { Alert.alert('Preview failed', String(error)); }
@@ -490,7 +470,7 @@ export default function App() {
         originalPhotoAvailable: target.originalPhotoAvailable, imageProcessing: target.imageProcessing,
         width: target.image.widthPx, height: target.image.heightPx, sourceWidth: working.width, sourceHeight: working.height,
         corners: target.imageProcessing?.corners?.length === 8 ? target.imageProcessing.corners as Corners : null,
-        filter: target.filter, rotation: target.imageProcessing?.rotation ?? 0, ocrText: target.ocrText, ocrLines: target.ocrLines ?? [], source: 'gallery' });
+        filter: target.filter, rotation: target.imageProcessing?.rotation ?? 0, ocrText: target.ocrText, ocrLines: target.ocrLines ?? [] });
       setEditing(null);
     } catch (error) { Alert.alert('Could not edit scan', String(error)); }
     finally { setBusy(false); }
@@ -511,11 +491,8 @@ export default function App() {
     void commit((doc) => ({ ...doc, receipts: doc.receipts.map((receipt) => receipt.id === id ? applyFields(receipt) : receipt) }));
   }
 
-  const summary = active ? summarizeClaim(active.receipts, HOME_CURRENCY) : null;
   const dateValid = !editing?.date || /^\d{4}-\d{2}-\d{2}$/.test(editing.date) && !Number.isNaN(Date.parse(editing.date)) && new Date(editing.date).toISOString().slice(0, 10) === editing.date;
-  let currencyValid = false;
-  try { currencyValid = !!editing?.currency && Number.isInteger(currencyMinorDigits(editing.currency)); }
-  catch { currencyValid = false; }
+  const currencyValid = minorDigitsOrNull(editing?.currency) !== null;
   const gstSupported = gstUsesCents(editing?.currency ?? null);
   const canConfirmReceipt = !!editing && editing.amountMinorUnits !== null && editing.amountMinorUnits !== undefined && currencyValid &&
     (!gstSupported || gstText === '' || editing.gstCents !== null) && dateValid && saveState === 'saved';
@@ -532,7 +509,7 @@ export default function App() {
       onReview={(receipt) => { setExportOpen(false); editReceipt(receipt); }}
       onInclude={(id, included) => { void commit((doc) => ({ ...doc, receipts: doc.receipts.map((receipt) =>
         receipt.id === id ? { ...receipt, claimIncluded: included } : receipt) })); }} />
-    : scan ? <ScanPreview scan={scan} busy={busy} onProcess={(filter, rotation, corners) => { void reprocess(filter, rotation, corners); }} onConfirm={() => { void confirmScan(); }} onCancel={() => { setScan(null); setScanPages([]); }} onReplace={() => { const source = scan.source; const replaceId = scan.replaceId; setScan(null); setScanPages([]); void addImage(source, replaceId); }} />
+    : scan ? <ScanPreview scan={scan} busy={busy} onProcess={(filter, rotation, corners) => { void reprocess(filter, rotation, corners); }} onConfirm={() => { void confirmScan(); }} onCancel={() => setScan(null)} onReplace={() => { const replaceId = scan.replaceId; setScan(null); if (replaceId) void addImage(replaceId); }} />
     : breaking && active ? <BreakEditor receipt={breaking.receipt} columns={breaking.columns} onCancel={() => setBreaking(null)} onSave={(breaks) => {
       const id = breaking.receipt.id;
       void commit((doc) => ({ ...doc, receipts: doc.receipts.map((receipt) => receipt.id === id ? { ...receipt, breakFractions: breaks } : receipt) })).then((saved) => { if (saved) setBreaking(null); });
@@ -564,7 +541,7 @@ export default function App() {
       <Text style={styles.label}>Category</Text><TextInput value={editing.category ?? ''} onChangeText={(value) => editFields({ category: value || null })} style={styles.input} />
       <Text style={styles.label}>Notes</Text><TextInput value={editing.notes} multiline onChangeText={(value) => editFields({ notes: value })} style={styles.input} />
       <View style={styles.actions}><Pressable onPress={() => { void editScan(); }}><Text style={styles.link}>Edit scan</Text></Pressable>
-      <Pressable onPress={() => { const id = editing.id; setEditing(null); void addImage('gallery', id); }}><Text style={styles.link}>Replace photo</Text></Pressable></View>
+      <Pressable onPress={() => { const id = editing.id; setEditing(null); void addImage(id); }}><Text style={styles.link}>Replace photo</Text></Pressable></View>
       <Pressable disabled={!canConfirmReceipt} onPress={() => { const id = editing.id; const imageRevision = editing.imageRevision ?? 0;
         const confirmed = (receipt: SavedReceipt): SavedReceipt => ({ ...receipt, confirmed: true,
           financialVerification: { ...receipt.financialVerification!,
@@ -576,17 +553,17 @@ export default function App() {
     </ScrollView>
     : active ? <DocumentEditor document={active} busy={busy} saveState={saveState} onBack={() => { void back(); }}
       onTitle={(title) => { void commit((doc) => ({ ...doc, batch: { ...doc.batch, name: title } })); }}
-      onScan={() => setAddMenu(true)} onImport={() => setAddMenu(true)}
-      onEdit={editReceipt} onReplace={(receipt) => { void addImage('gallery', receipt.id); }} onRotate={(receipt) => { void editScan(receipt); }}
+      onAdd={() => setAddMenu(true)}
+      onEdit={editReceipt} onReplace={(receipt) => { void addImage(receipt.id); }} onRotate={(receipt) => { void editScan(receipt); }}
       onReviewImage={(receipt) => { void editScan(receipt); }} onRetryReceipt={(id) => { void retryReceipt(id); }}
       onCancelReceipt={(id) => { void cancelReceipt(id); }} onSetClaimIncluded={(id, included) => { void commit((doc) => ({ ...doc, receipts: doc.receipts.map((receipt) =>
         receipt.id === id ? { ...receipt, claimIncluded: included } : receipt) })); }}
       onAcknowledgeIntegrity={acknowledgeIntegrity} onConfirmHighConfidence={confirmHigh} onKeepBoth={keepBoth}
       onBreak={(receipt, columns) => setBreaking({ receipt, columns })} onDelete={removeReceipt} onDeleteMany={removeMany} onReorder={reorderReceipts} onDeleteDocument={deleteActive} onLayout={saveLayout}
-      onPreview={() => setExportOpen(true)} onExport={() => setExportOpen(true)}
+      onExport={() => setExportOpen(true)}
       onShare={(uri) => { void sharePdf(uri).catch((error) => Alert.alert('Could not share PDF', String(error))); }} onRetry={retry ?? undefined} exportUri={exportUri} canExport={canExport} />
     : <DocumentHome documents={documents} busy={busy} onCreate={() => { void create(); }}
-      onScan={() => { void createAndAdd('camera'); }} onImport={() => { void createAndAdd('gallery'); }}
+      onAdd={() => { void createAndAdd(); }}
       onOpen={open} onShare={(uri) => { void sharePdf(uri).catch((error) => Alert.alert('Could not share PDF', String(error))); }} exportUri={exportUri} />}
     <StatusBar style={scan ? 'light' : 'dark'} />
   </SafeAreaView></GestureHandlerRootView>;
