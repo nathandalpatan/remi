@@ -37,11 +37,6 @@ class RemiScanModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RemiScan")
 
-    AsyncFunction("detectCorners") { uri: String ->
-      require(OpenCVLoader.initLocal()) { "OpenCV is unavailable" }
-      detect(loadBitmap(uri)).corners
-    }
-
     AsyncFunction("detectDetailed") { uri: String ->
       require(OpenCVLoader.initLocal()) { "OpenCV is unavailable" }
       val result = detect(loadBitmap(uri))
@@ -168,13 +163,6 @@ class RemiScanModule : Module() {
       output.recycle()
       bitmap.recycle()
       result
-    }
-
-    AsyncFunction("recognize") { uri: String ->
-      val bitmap = loadBitmap(uri)
-      val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-      try { Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0))).text }
-      finally { recognizer.close(); bitmap.recycle() }
     }
 
     AsyncFunction("recognizeDetailed") { uri: String ->

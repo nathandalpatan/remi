@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { detectCorners, processImage, recognizeReceipt, type Corners } from './modules/remi-scan/src';
+import { processImage, recognizeReceipt, type Corners } from './modules/remi-scan/src';
 import { HOME_CURRENCY, previewPdf, receiptFromPhoto, renderPdf, sharePdf } from './src/claim';
 import { cancelQueuedReceipt, claimNextReceipt, cleanupFiles, completeReceiptProcessing, createDocument, deleteDocument, exportUri, failReceiptProcessing, getDocument, listDocuments, newId, originalUri, queueReceipt, recoverDocuments, retryReceiptProcessing, saveExport, saveReceipt, updateDocument, type SavedDocument, type SavedReceipt, type ScanFilter } from './src/documents';
 import { ScanPreview, type PendingScan } from './src/ScanPreview';

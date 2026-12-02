@@ -11,12 +11,6 @@ public class RemiScanModule: Module {
   public func definition() -> ModuleDefinition {
     Name("RemiScan")
 
-    AsyncFunction("detectCorners") { (uri: String) -> [Double] in
-      let image = try self.load(uri)
-      let result = try self.detect(image)
-      return result["corners"] as? [Double] ?? []
-    }
-
     AsyncFunction("detectDetailed") { (uri: String) -> [String: Any] in
       let image = try self.load(uri)
       return try self.detect(image)
@@ -93,15 +87,6 @@ public class RemiScanModule: Module {
         "sourceWidth": sourceWidth, "sourceHeight": sourceHeight,
         "appliedCorners": corners, "rotation": rotation, "filter": filter,
       ]
-    }
-
-    AsyncFunction("recognize") { (uri: String) -> String in
-      let image = try self.load(uri)
-      let request = VNRecognizeTextRequest()
-      request.recognitionLevel = .accurate
-      request.usesLanguageCorrection = true
-      try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-      return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 
     AsyncFunction("recognizeDetailed") { (uri: String) -> [String: Any] in

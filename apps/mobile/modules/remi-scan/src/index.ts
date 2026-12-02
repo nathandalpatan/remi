@@ -32,19 +32,12 @@ export type RecognizedReceipt = { text: string; lines: RecognizedLine[] };
 export type SourceDescription = { rawWidth: number; rawHeight: number; orientation: number };
 
 const native = requireNativeModule<{
-  detectCorners(uri: string): Promise<number[]>;
   detectDetailed(uri: string): Promise<Omit<Detection, 'corners' | 'rawCorners'> & { corners: number[]; rawCorners: number[] }>;
   process(uri: string, corners: number[], filter: string, rotation: number): Promise<ProcessedImage>;
-  recognize(uri: string): Promise<string>;
   recognizeDetailed(uri: string): Promise<RecognizedReceipt>;
   sha256(uri: string): Promise<string>;
   describeSource(uri: string): Promise<SourceDescription>;
 }>('RemiScan');
-
-export async function detectCorners(uri: string): Promise<Corners | null> {
-  const points = await native.detectCorners(uri);
-  return validCorners(points) ? points as Corners : null;
-}
 
 export async function detectReceipt(uri: string): Promise<Detection> {
   const result = await native.detectDetailed(uri);
@@ -62,10 +55,6 @@ export async function processImage(uri: string, corners: Corners | null, filter:
     ? imageTransform(result.appliedCorners ?? corners ?? [], result.sourceWidth, result.sourceHeight, result.width, result.height, result.rotation ?? rotation)
     : undefined;
   return { ...result, sourceToOutput };
-}
-
-export function recognizeText(uri: string): Promise<string> {
-  return native.recognize(uri);
 }
 
 export function recognizeReceipt(uri: string): Promise<RecognizedReceipt> {
